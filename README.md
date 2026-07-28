@@ -83,8 +83,8 @@ The library (`mc_whitelist.py`) does a Minecraft login handshake with a fake use
 | Server says | Result |
 |---|---|
 | `whitelist` in disconnect | ⚠️ **Whitelisted** |
-| Login accepted / Encryption Request | ✅ **Open** |
-| Version mismatch / throttled / unknown | ❓ **Unknown** |
+| Login Success | ✅ **Open** |
+| Unknown / Encryption Request / Version mismatch / throttled | ❓ **Unknown** |
 
 ## Files
 

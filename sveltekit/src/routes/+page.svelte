@@ -132,7 +132,7 @@
 	<div class="status-bar">
 		<span class="status-dot">
 			<span class="dot" class:dot-green={is_running} class:dot-red={!is_running}></span>
-			{is_running ? '🟢 Scanning' : '🔴 Stopped'}
+			{is_running ? 'Scanning' : 'Stopped'}
 		</span>
 		<span class="sep">|</span>
 		<span>Rate: <b>{scan_rate.toLocaleString()}</b> pkts/s</span>
