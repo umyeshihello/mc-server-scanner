@@ -20,8 +20,7 @@ services:
       PG_DB: mcscanner
       PG_USER: mcscanner
       PG_PASSWORD: ${PG_PASSWORD:-mcscanner_pass}
-      SCAN_RATE: ${SCAN_RATE:-1000}
-      MASSCHAN_BIN: /usr/local/bin/masscan
+      SCAN_RATE: ${SCAN_RATE:-10000}
     cap_add:
       - NET_RAW
       - NET_ADMIN
