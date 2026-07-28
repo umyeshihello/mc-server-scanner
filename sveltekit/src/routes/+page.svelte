@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { page } from '$app/stores';
+
 	let { data }: { data: import('./$types.js').PageData } = $props();
 
 	let search = $state(data.search ?? '');
 	let wl_filter = $state(data.wl_filter ?? '');
 
-	// Scanner status (polled)
 	let is_running = $state(false);
 	let scan_rate = $state(10000);
 	let total_servers = $state(0);
@@ -23,7 +24,7 @@
 	}
 
 	function sortUrl(col: string): string {
-		const params = new URLSearchParams(window.location.search);
+		const params = new URLSearchParams($page.url.searchParams);
 		const currentDir = params.get('dir') === 'asc' ? 'desc' : 'asc';
 		const newDir = params.get('sort') === col ? currentDir : 'desc';
 		params.set('sort', col); params.set('dir', newDir);
@@ -37,21 +38,21 @@
 	}
 
 	function handleSearch() {
-		const p = new URLSearchParams(window.location.search);
+		const p = new URLSearchParams($page.url.searchParams);
 		if (search) p.set('q', search); else p.delete('q');
 		p.set('page', '1');
 		window.location.href = `?${p.toString()}`;
 	}
 
 	function handleWlFilter() {
-		const p = new URLSearchParams(window.location.search);
+		const p = new URLSearchParams($page.url.searchParams);
 		if (wl_filter) p.set('whitelisted', wl_filter); else p.delete('whitelisted');
 		p.set('page', '1');
 		window.location.href = `?${p.toString()}`;
 	}
 
 	function pageUrl(p: number): string {
-		const params = new URLSearchParams(window.location.search);
+		const params = new URLSearchParams($page.url.searchParams);
 		params.set('page', String(p));
 		return `?${params.toString()}`;
 	}
