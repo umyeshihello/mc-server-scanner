@@ -407,8 +407,8 @@ def _probe_handshake(ip, port, proto, timeout=4):
         if pid == 0x03:  # Login Success
             return False, True
 
-        if pid == 0x01:  # Encryption Request — login start was accepted
-            return False, True
+        if pid == 0x01:  # Encryption Request — can't determine whitelist
+            return None, True
 
         return None, False
 
