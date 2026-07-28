@@ -1,6 +1,6 @@
 """
-mc-server-scanner — async scanner with masscan on a thread + event-loop dispatch.
-Stop signal is instant because event loop is never blocked.
+mc-server-scanner — async scanner. Masscan on thread, dispatch on event loop.
+Stop via asyncio.Event (event loop is now free to process it).
 """
 
 import asyncio
@@ -8,8 +8,8 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
-import threading
 
 import asyncpg
 from mc_whitelist import check_whitelist
@@ -28,21 +28,17 @@ state = {
     'servers_scanned': 0,
 }
 start_ev = asyncio.Event()
-_stop = [False]  # list-of-one: mutable shared flag
+stop_ev = asyncio.Event()
 
-
-# ─── DB ───────────────────────────────────────────────────────────
 
 async def ensure_schema(pool):
     async with pool.acquire() as conn:
         await conn.execute('''
-            CREATE TABLE IF NOT EXISTS servers (
-                id SERIAL PRIMARY KEY, ip INET NOT NULL,
-                port INTEGER NOT NULL DEFAULT 25565, version_name TEXT,
-                players_online INTEGER DEFAULT 0, players_max INTEGER DEFAULT 0,
-                latency_ms DOUBLE PRECISION, whitelisted BOOLEAN,
-                last_seen TIMESTAMPTZ DEFAULT NOW(), UNIQUE(ip, port)
-            )
+            CREATE TABLE IF NOT EXISTS servers (id SERIAL PRIMARY KEY, ip INET NOT NULL,
+            port INTEGER NOT NULL DEFAULT 25565, version_name TEXT,
+            players_online INTEGER DEFAULT 0, players_max INTEGER DEFAULT 0,
+            latency_ms DOUBLE PRECISION, whitelisted BOOLEAN,
+            last_seen TIMESTAMPTZ DEFAULT NOW(), UNIQUE(ip, port))
         ''')
         for col in ['version_name', 'whitelisted', 'players_online', 'last_seen']:
             await conn.execute(f'CREATE INDEX IF NOT EXISTS idx_servers_{col} ON servers({col} DESC)')
@@ -51,18 +47,16 @@ async def ensure_schema(pool):
 async def upsert_server(pool, data):
     async with pool.acquire() as conn:
         await conn.execute('''
-            INSERT INTO servers (ip, port, version_name, players_online, players_max, latency_ms, whitelisted, last_seen)
+            INSERT INTO servers (ip,port,version_name,players_online,players_max,latency_ms,whitelisted,last_seen)
             VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
-            ON CONFLICT (ip, port) DO UPDATE SET
+            ON CONFLICT (ip,port) DO UPDATE SET
             version_name=EXCLUDED.version_name, players_online=EXCLUDED.players_online,
             players_max=EXCLUDED.players_max, latency_ms=EXCLUDED.latency_ms,
             whitelisted=EXCLUDED.whitelisted, last_seen=NOW()
-        ''', data['ip'], data.get('port', PORT),
-            data.get('version_name'), data.get('players_online', 0),
-            data.get('players_max', 0), data.get('latency_ms'), data.get('whitelisted'))
+        ''', data['ip'], data.get('port', PORT), data.get('version_name'),
+            data.get('players_online', 0), data.get('players_max', 0),
+            data.get('latency_ms'), data.get('whitelisted'))
 
-
-# ─── Probe ────────────────────────────────────────────────────────
 
 async def check_one(ip, pool, sem):
     async with sem:
@@ -82,110 +76,90 @@ async def check_one(ip, pool, sem):
             print(f'  ✗ {ip}  {str(e)[:60]}', flush=True)
 
 
-# ─── Masscan producer (runs on thread pool) ───────────────────────
-
-def masscan_reader(rate: int, ip_queue: 'asyncio.Queue', stop_flag: list):
-    """Run masscan in a subprocess, push IPs into the queue. Runs on a thread."""
-    import subprocess
+def masscan_reader(rate: int, ip_queue: asyncio.Queue, loop: asyncio.AbstractEventLoop):
+    """Thread: run masscan, push IPs to queue. Stops when stop_ev is set."""
     cmd = f'masscan 0.0.0.0/0 -p{PORT} --exclude 255.255.255.255 --exclude 6.0.0.0/8 '\
           f'--exclude 7.0.0.0/8 --exclude 11.0.0.0/8 --exclude 21.0.0.0/8 --exclude 22.0.0.0/8 '\
           f'--exclude 26.0.0.0/8 --exclude 30.0.0.0/8 --exclude 40.0.0.0/8 --exclude 44.0.0.0/8 '\
           f'--exclude 50.0.0.0/8 --exclude 55.0.0.0/8 --exclude 56.0.0.0/8 --exclude 214.0.0.0/8 '\
           f'--exclude 215.0.0.0/8 --max-rate {rate}'
-    print(f'[thread] Starting: {cmd}', flush=True)
-    proc = subprocess.Popen(
-        cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
-    )
+    print(f'[thr] {cmd}', flush=True)
+    proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
     ip_re = re.compile(rb'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b')
-
     try:
-        for raw_line in iter(proc.stdout.readline, b''):
-            if stop_flag[0]:
-                print('[thread] Stop flag — killing masscan', flush=True)
+        for raw in iter(proc.stdout.readline, b''):
+            if stop_ev.is_set():
+                print('[thr] stop_ev set, killing masscan', flush=True)
                 break
-            m = ip_re.search(raw_line)
+            m = ip_re.search(raw)
             if m:
-                ip = m.group().decode()
-                # Push to asyncio queue from thread
-                fut = asyncio.run_coroutine_threadsafe(ip_queue.put(ip), _loop)
+                fut = asyncio.run_coroutine_threadsafe(ip_queue.put(m.group().decode()), loop)
                 fut.result(timeout=5)
-    except Exception as e:
-        print(f'[thread] Error: {e}', flush=True)
     finally:
-        proc.kill()
-        proc.wait()
-        print(f'[thread] Masscan done', flush=True)
+        proc.kill(); proc.wait()
+        print('[thr] done', flush=True)
 
 
-# ─── Scanner dispatcher (event loop) ──────────────────────────────
-
-async def run_dispatch(pool, ip_queue):
-    """Read IPs from the queue and dispatch check_one tasks. Checks stop before each."""
+async def run_scan(pool):
+    """Event loop: dispatch probe tasks from IP queue. Returns when stop_ev is set."""
+    ip_queue = asyncio.Queue()
     sem = asyncio.Semaphore(CONCURRENCY)
     pending = []
-    _stop[0] = False
+    loop = asyncio.get_running_loop()
 
-    async def flush():
-        nonlocal pending
-        if not pending: return
-        b = pending[:]; pending = []
-        await asyncio.gather(*b, return_exceptions=True)
+    # Start masscan reader thread
+    th = loop.run_in_executor(None, masscan_reader, state['scan_rate'], ip_queue, loop)
 
-    while True:
-        if _stop[0]:
-            print('Stop signal from event loop!', flush=True)
-            for t in pending: t.cancel()
-            pending.clear()
-            return
-
-        try:
-            ip = await asyncio.wait_for(ip_queue.get(), timeout=0.5)
-        except asyncio.TimeoutError:
-            continue
-
-        print(f'→ {ip}', flush=True)
-        t = asyncio.create_task(check_one(ip, pool, sem))
-        pending.append(t)
-        state['servers_scanned'] += 1
-        if len(pending) >= 50:
-            await flush()
-
-    # Final flush
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
-
-
-_loop: asyncio.AbstractEventLoop = None
-
-
-async def run_masscan(pool):
-    """Run masscan on a thread + dispatch on the event loop."""
-    global _loop
-    _loop = asyncio.get_running_loop()
-    ip_queue = asyncio.Queue()
-    _stop[0] = False
-
-    # Start masscan reader on thread pool
-    executor = _loop.run_in_executor(None, masscan_reader, state['scan_rate'], ip_queue, _stop)
-
-    # Dispatch on event loop
     try:
-        await run_dispatch(pool, ip_queue)
+        while True:
+            if stop_ev.is_set():
+                print('stop_ev detected, cleaning up...', flush=True)
+                for t in pending: t.cancel()
+                pending.clear()
+                return
+
+            try:
+                ip = await asyncio.wait_for(ip_queue.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                # Clean up done tasks while idling
+                pending = [t for t in pending if not t.done()]
+                continue
+
+            print(f'→ {ip}', flush=True)
+            state['servers_scanned'] += 1
+            t = asyncio.create_task(check_one(ip, pool, sem))
+            pending.append(t)
+            # Clean up completed tasks
+            pending = [t for t in pending if not t.done()]
     finally:
-        _stop[0] = True      # ensure thread stops
-        await executor       # wait for thread to finish
-        print('Scan finished.', flush=True)
+        for t in pending:
+            t.cancel()
+        await th
 
 
-# ─── HTTP server ──────────────────────────────────────────────────
+async def scanner_loop(pool):
+    while True:
+        state['is_running'] = False
+        stop_ev.clear()
+        start_ev.clear()
+        print('Idle. Waiting for start...', flush=True)
+        await start_ev.wait()
+
+        state['servers_scanned'] = 0
+        state['is_running'] = True
+        print(f'Scanning at {state["scan_rate"]} pkts/s', flush=True)
+        await run_scan(pool)
+        state['is_running'] = False
+        print('Scan stopped.', flush=True)
+
 
 async def http_handler(reader, writer):
     try:
         raw = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), timeout=5)
     except (asyncio.TimeoutError, asyncio.IncompleteReadError):
         writer.close(); return
-
     try:
         rl = raw.split(b'\r\n')[0].decode()
         method, path, _ = rl.split(' ')
@@ -208,7 +182,7 @@ async def http_handler(reader, writer):
             data = json.loads(body.decode()); cmd = data.get('command', '')
             print(f'cmd: {cmd}', flush=True)
             if cmd == 'stop':
-                _stop[0] = True
+                stop_ev.set()
             elif cmd == 'start':
                 start_ev.set()
             elif cmd.startswith('rate:'):
@@ -235,17 +209,6 @@ async def http_server():
     srv = await asyncio.start_server(http_handler, '0.0.0.0', HTTP_PORT)
     print(f'HTTP on :{HTTP_PORT}', flush=True)
     async with srv: await srv.serve_forever()
-
-
-async def scanner_loop(pool):
-    while True:
-        state['is_running'] = False; start_ev.clear()
-        print('Idle. Waiting for start...', flush=True)
-        await start_ev.wait()
-        state['servers_scanned'] = 0; state['is_running'] = True
-        print(f'Scanning at {state["scan_rate"]} pkts/s', flush=True)
-        await run_masscan(pool)
-        state['is_running'] = False
 
 
 async def main():
