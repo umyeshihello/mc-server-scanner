@@ -122,6 +122,9 @@ async def check_one(ip, pool, sem):
         try:
             server = JavaServer(ip, PORT, timeout=10)
             status = await server.async_status()
+            if not status.version.name:
+                return  # No version reported — not a real MC server
+
             wl = check_whitelist(ip, PORT, version_name=status.version.name)
             data = {
                 'ip': ip,
@@ -143,7 +146,7 @@ async def check_one(ip, pool, sem):
 
 async def run_scanner(pool, scan_rate, counter):
     """Run masscan and process discovered IPs. Returns when stop command received."""
-    cmd = f'masscan 0.0.0.0/0 -p{PORT} --exclude 255.255.255.255 --max-rate {scan_rate}'
+    cmd = f'masscan 0.0.0.0/0 -p{PORT} --exclude 255.255.255.255 --exclude 6.0.0.0/8 --exclude 7.0.0.0/8 --exclude 11.0.0.0/8 --exclude 21.0.0.0/8 --exclude 22.0.0.0/8 --exclude 26.0.0.0/8 --exclude 30.0.0.0/8 --exclude 40.0.0.0/8 --exclude 44.0.0.0/8 --exclude 50.0.0.0/8 --exclude 55.0.0.0/8 --exclude 56.0.0.0/8 --exclude 214.0.0.0/8 --exclude 215.0.0.0/8 --max-rate {scan_rate}'
     print(f'Starting: {cmd}')
     sem = asyncio.Semaphore(CONCURRENCY)
 
