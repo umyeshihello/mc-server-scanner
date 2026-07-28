@@ -13,4 +13,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY scan.py mc_whitelist.py ./
 
-ENTRYPOINT ["python3", "scan.py"]
+ENTRYPOINT ["python3", "-u", "scan.py"]
