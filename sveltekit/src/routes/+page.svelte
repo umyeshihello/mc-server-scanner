@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
 
 	let { data }: { data: import('./$types.js').PageData } = $props();
 
@@ -10,6 +11,7 @@
 	let scan_rate = $state(10000);
 	let total_servers = $state(0);
 	let rate_input = $state('10000');
+	let live_scans = $state<Array<Record<string, unknown>>>([]);
 
 	function wl_label(val: boolean | null): string {
 		if (val === true) return '⚠️ Whitelisted';
@@ -52,20 +54,9 @@
 	}
 
 	function pageUrl(p: number): string {
-		const params = new URLSearchParams($page.url.searchParams);
-		params.set('page', String(p));
-		return `?${params.toString()}`;
-	}
-
-	async function pollStatus() {
-		try {
-			const r = await fetch('/api/status');
-			const s = await r.json();
-			is_running = s.is_running;
-			scan_rate = s.scan_rate;
-			total_servers = s.total_servers;
-			rate_input = String(s.scan_rate);
-		} catch {}
+		const p2 = new URLSearchParams($page.url.searchParams);
+		p2.set('page', String(p));
+		return `?${p2.toString()}`;
 	}
 
 	async function sendCommand(cmd: string) {
@@ -74,7 +65,6 @@
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ command: cmd })
 		});
-		setTimeout(pollStatus, 1000);
 	}
 
 	async function setRate() {
@@ -85,10 +75,49 @@
 		}
 	}
 
-	$effect(() => {
-		pollStatus();
-		const iv = setInterval(pollStatus, 5000);
-		return () => clearInterval(iv);
+	async function deleteServer(ip: string) {
+		await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
+		window.location.reload();
+	}
+
+	async function rescanServer(ip: string) {
+		await fetch('/api/rescan', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ ip })
+		});
+	}
+
+	async function clearAll() {
+		if (!confirm('Delete ALL server records?')) return;
+		await fetch('/api/servers/clear', { method: 'POST' });
+		window.location.reload();
+	}
+
+	onMount(() => {
+		// SSE: scanner status
+		const evtSource = new EventSource('/api/status/stream');
+		evtSource.onmessage = (e) => {
+			const s = JSON.parse(e.data);
+			is_running = s.is_running;
+			scan_rate = s.scan_rate;
+			total_servers = s.total_servers;
+			rate_input = String(s.scan_rate);
+		};
+
+		// SSE: new scans
+		const scanSource = new EventSource('/api/new-scans/stream');
+		scanSource.onmessage = (e) => {
+			const rows = JSON.parse(e.data);
+			for (const row of rows) {
+				live_scans = [row, ...live_scans].slice(0, 50);
+			}
+		};
+
+		return () => {
+			evtSource.close();
+			scanSource.close();
+		};
 	});
 </script>
 
@@ -134,7 +163,23 @@
 			<option value="whitelisted">⚠️ Whitelisted</option>
 			<option value="unknown">❓ Unknown</option>
 		</select>
+		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
 	</div>
+
+	<!-- LIVE NEW SCANS -->
+	{#if live_scans.length > 0}
+		<div class="live-box">
+			<h3>📡 Live New Scans</h3>
+			{#each live_scans.slice(0, 10) as s}
+				<div class="live-row">
+					<span class="mono">{s.ip}:{s.port}</span>
+					<span>{s.version_name as string || '-'}</span>
+					<span class="muted">{s.players_online}/{s.players_max} players</span>
+					<span style="color:{wl_color(s.whitelisted as boolean|null)};font-weight:600">{wl_label(s.whitelisted as boolean|null)}</span>
+				</div>
+			{/each}
+		</div>
+	{/if}
 
 	<!-- TABLE -->
 	<div class="table-wrap">
@@ -147,6 +192,7 @@
 					<th onclick={() => window.location.href = sortUrl('latency_ms')}>Latency{sortArrow('latency_ms')}</th>
 					<th onclick={() => window.location.href = sortUrl('whitelisted')}>Status{sortArrow('whitelisted')}</th>
 					<th onclick={() => window.location.href = sortUrl('last_seen')}>Last Seen{sortArrow('last_seen')}</th>
+					<th>Actions</th>
 					<th>Links</th>
 				</tr>
 			</thead>
@@ -157,8 +203,12 @@
 						<td>{s.version_name || '-'}</td>
 						<td class="center">{s.players_online}/{s.players_max}</td>
 						<td class="right">{s.latency_ms ? `${s.latency_ms}ms` : '-'}</td>
-						<td class="center" style="color:{wl_color(s.whitelisted)};font-weight:600">{wl_label(s.whitelisted)}</td>
+						<td class="center" style="color:{wl_color(s.whitelisted as boolean|null)};font-weight:600">{wl_label(s.whitelisted as boolean|null)}</td>
 						<td class="right small muted">{new Date(s.last_seen).toLocaleString()}</td>
+						<td class="center actions">
+							<button class="btn-sm btn-blue" onclick={() => rescanServer(s.ip)} title="Rescan">↻</button>
+							<button class="btn-sm btn-danger" onclick={() => deleteServer(s.ip)} title="Delete">✕</button>
+						</td>
 						<td class="center links">
 							<a href="https://ipinfo.io/{s.ip}" target="_blank">ipinfo</a>
 							<span class="sep">·</span>
@@ -167,7 +217,7 @@
 					</tr>
 				{/each}
 				{#if data.servers.length === 0}
-					<tr><td colspan="7" class="empty">No servers found.</td></tr>
+					<tr><td colspan="8" class="empty">No servers found.</td></tr>
 				{/if}
 			</tbody>
 		</table>
@@ -191,10 +241,7 @@
 
 <style>
 	:global(*) { box-sizing:border-box; margin:0; padding:0; }
-	:global(body) {
-		font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
-		background:#0d1117; color:#c9d1d9;
-	}
+	:global(body) { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; background:#0d1117; color:#c9d1d9; }
 	a { color:#58a6ff; text-decoration:none; }
 	a:hover { text-decoration:underline; }
 
@@ -214,42 +261,36 @@
 	.spacer { flex:1; }
 
 	.rate-group { display:flex; gap:6px; align-items:center; }
-	.rate-group input {
-		width:100px; padding:5px 8px; border:1px solid #30363d; border-radius:4px;
-		background:#0d1117; color:#c9d1d9; font-size:13px;
-	}
+	.rate-group input { width:100px; padding:5px 8px; border:1px solid #30363d; border-radius:4px; background:#0d1117; color:#c9d1d9; font-size:13px; }
 
-	.btn-blue {
-		padding:5px 12px; background:#238636; color:#fff; border:none;
-		border-radius:4px; cursor:pointer; font-size:13px;
-	}
+	.btn-blue { padding:5px 12px; background:#238636; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
 	.btn-blue:hover { background:#2ea043; }
+	.btn-danger { padding:5px 12px; background:#da3633; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
+	.btn-danger:hover { background:#f85149; }
+	.btn-sm { padding:3px 8px; font-size:13px; border-radius:3px; cursor:pointer; border:none; color:#fff; }
+	.btn-sm.btn-blue { background:#1f6feb; }
+	.btn-sm.btn-blue:hover { background:#388bfd; }
+	.btn-sm.btn-danger { background:#da3633; }
+	.btn-sm.btn-danger:hover { background:#f85149; }
 
-	.btn-toggle {
-		padding:6px 20px; border:none; border-radius:4px; cursor:pointer;
-		font-weight:600; font-size:13px; color:#fff;
-	}
+	.btn-toggle { padding:6px 20px; border:none; border-radius:4px; cursor:pointer; font-weight:600; font-size:13px; color:#fff; }
 	.btn-stop { background:#da3633; }
 	.btn-stop:hover { background:#f85149; }
 	.btn-start { background:#238636; }
 	.btn-start:hover { background:#2ea043; }
 
 	.search-row { display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap; align-items:center; }
-	.search-row input {
-		padding:8px 12px; border:1px solid #30363d; border-radius:6px;
-		background:#0d1117; color:#c9d1d9; font-size:14px; flex:1; min-width:200px;
-	}
-	.search-row select {
-		padding:8px 12px; border:1px solid #30363d; border-radius:6px;
-		background:#0d1117; color:#c9d1d9; font-size:14px;
-	}
+	.search-row input { padding:8px 12px; border:1px solid #30363d; border-radius:6px; background:#0d1117; color:#c9d1d9; font-size:14px; flex:1; min-width:200px; }
+	.search-row select { padding:8px 12px; border:1px solid #30363d; border-radius:6px; background:#0d1117; color:#c9d1d9; font-size:14px; }
+
+	.live-box { border:1px solid #238636; border-radius:8px; padding:12px 16px; margin-bottom:16px; background:#0d1117; }
+	.live-box h3 { font-size:14px; margin-bottom:8px; color:#2ea043; }
+	.live-row { display:flex; gap:16px; font-size:13px; padding:4px 0; border-bottom:1px solid #21262d; }
+	.live-row:last-child { border-bottom:none; }
 
 	.table-wrap { overflow-x:auto; border:1px solid #30363d; border-radius:8px; }
 	table { width:100%; border-collapse:collapse; font-size:13px; }
-	thead th {
-		padding:10px 12px; text-align:left; cursor:pointer; white-space:nowrap;
-		background:#161b22; border-bottom:1px solid #30363d; font-weight:600;
-	}
+	thead th { padding:10px 12px; text-align:left; cursor:pointer; white-space:nowrap; background:#161b22; border-bottom:1px solid #30363d; font-weight:600; }
 	thead th:hover { color:#58a6ff; }
 	tbody td { padding:8px 12px; border-top:1px solid #21262d; }
 	.row-even { background:#0d1117; }
@@ -259,16 +300,13 @@
 	.right { text-align:right; }
 	.small { font-size:12px; }
 	.muted { color:#8b949e; }
+	.actions { white-space:nowrap; display:flex; gap:4px; justify-content:center; }
+	.actions .btn-sm { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; }
 	.links a { font-size:12px; }
 	.empty { padding:40px; text-align:center; color:#8b949e; }
 
-	.pagination {
-		display:flex; justify-content:center; gap:8px; margin-top:16px; flex-wrap:wrap;
-	}
-	.page-link {
-		padding:6px 12px; border:1px solid #30363d; border-radius:4px;
-		color:#c9d1d9; font-size:13px;
-	}
+	.pagination { display:flex; justify-content:center; gap:8px; margin-top:16px; flex-wrap:wrap; }
+	.page-link { padding:6px 12px; border:1px solid #30363d; border-radius:4px; color:#c9d1d9; font-size:13px; }
 	.page-link:hover { background:#21262d; text-decoration:none; }
 	.page-info { padding:6px 12px; color:#8b949e; font-size:13px; }
 </style>

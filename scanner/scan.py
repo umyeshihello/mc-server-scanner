@@ -185,6 +185,11 @@ async def run_scanner(pool, scan_rate, counter):
                 scan_rate = int(cmd.split(':')[1])
                 print(f'Rate updated to {scan_rate} (takes effect next scan)')
 
+            if cmd and cmd.startswith('force_rescan:'):
+                target_ip = cmd.split(':', 1)[1]
+                print(f'Force rescan: {target_ip}')
+                asyncio.create_task(check_one(target_ip, pool, sem))
+
             # Read next line with timeout so we can check for commands
             try:
                 line = await asyncio.wait_for(proc.stdout.readline(), timeout=1.0)
