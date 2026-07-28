@@ -7,10 +7,10 @@
 	let search = $state(data.search ?? '');
 	let wl_filter = $state(data.wl_filter ?? '');
 
-	let is_running = $state(false);
-	let scan_rate = $state(10000);
-	let total_servers = $state(0);
-	let rate_input = $state('10000');
+	let is_running = $state(data.status.is_running);
+	let scan_rate = $state(data.status.scan_rate);
+	let total_servers = $state(data.status.total_servers);
+	let rate_input = $state(String(data.status.scan_rate));
 	let live_scans = $state<Array<Record<string, unknown>>>([]);
 
 	function wl_label(val: boolean | null): string {
@@ -95,6 +95,7 @@
 		const poll = async () => {
 			try {
 				const r = await fetch('/api/status');
+				if (!r.ok) return;
 				const s = await r.json();
 				is_running = s.is_running;
 				scan_rate = s.scan_rate;

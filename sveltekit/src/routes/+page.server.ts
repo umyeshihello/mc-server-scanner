@@ -2,6 +2,7 @@ import type { PageServerLoad } from './$types.js';
 import { query } from '$lib/server/db.js';
 
 const PAGE_SIZE = 100;
+const SCANNER_URL = 'http://scanner:9123';
 
 interface Row {
 	id: number;
@@ -64,6 +65,20 @@ export const load: PageServerLoad = async ({ url }) => {
 		sort,
 		dir: dir.toLowerCase(),
 		search,
-		wl_filter
+		wl_filter,
+		status: await (async () => {
+			try {
+				const r = await fetch(`${SCANNER_URL}/status`);
+				const s = await r.json();
+				const total = parseInt(countResult.rows[0]?.total_count || '0');
+				return { is_running: s.is_running, scan_rate: s.scan_rate, total_servers: total };
+			} catch {
+				return { is_running: false, scan_rate: parseInt(process.env.SCAN_RATE || '10000'), total_servers: parseInt(countResult.rows[0]?.total_count || '0') };
+			}
+		})(),
 	};
+}
+
+export const config = {
+	runtime: 'nodejs20x',
 };
