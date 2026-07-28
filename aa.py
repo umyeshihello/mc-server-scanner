@@ -52,20 +52,32 @@ def check_and_post(ip_address, port):
     wl = result.get('whitelisted')
     if wl is True:
         wl_str = '⚠️ WHITELISTED'
+        color = 0xE74C3C  # red
     elif wl is False:
         wl_str = 'open'
+        color = 0x2ECC71  # green
     else:
         wl_str = 'unknown'
+        color = 0x95A5A6  # grey
 
-    server_info_string = (
-        f'```--- Server: {result["ip"]} ---\n'
-        f'     Version: {result["version_name"]}\n'
-        f'     Players: {result["players_online"]}/{result["players_max"]}\n'
-        f'     Latency: {result["latency"]}\n'
-        f'     Status: {wl_str}\n'
-        f'---{"-" * (len(result["ip"]) + 13)}```'
-    )
-    requests.post(WEBHOOK, data={'content': server_info_string})
+    ip = result['ip']
+    embed = {
+        'title': f'🌍 {ip}',
+        'url': f'https://ipinfo.io/{ip}',
+        'color': color,
+        'fields': [
+            {'name': 'Version', 'value': result['version_name'], 'inline': True},
+            {'name': 'Players', 'value': f"{result['players_online']}/{result['players_max']}", 'inline': True},
+            {'name': 'Latency', 'value': result['latency'], 'inline': True},
+            {'name': 'Status', 'value': wl_str, 'inline': False},
+            {'name': '🔗 Links',
+             'value': f'[ipinfo.io](https://ipinfo.io/{ip})  •  [Shodan](https://www.shodan.io/host/{ip})',
+             'inline': False},
+        ],
+        'footer': {'text': 'mc-server-scanner'},
+    }
+
+    requests.post(WEBHOOK, json={'embeds': [embed]})
 
 
 if __name__ == '__main__':
