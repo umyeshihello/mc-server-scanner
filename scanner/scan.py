@@ -29,6 +29,7 @@ state = {
 }
 start_ev = asyncio.Event()
 stop_ev = asyncio.Event()
+_restart = asyncio.Event()
 
 
 async def ensure_schema(pool):
@@ -142,17 +143,23 @@ async def run_scan(pool):
 async def scanner_loop(pool):
     while True:
         state['is_running'] = False
-        stop_ev.clear()
+        _restart.clear()
         start_ev.clear()
+        stop_ev.clear()
         print('Idle. Waiting for start...', flush=True)
         await start_ev.wait()
 
-        state['servers_scanned'] = 0
-        state['is_running'] = True
-        print(f'Scanning at {state["scan_rate"]} pkts/s', flush=True)
-        await run_scan(pool)
-        state['is_running'] = False
-        print('Scan stopped.', flush=True)
+        while True:
+            stop_ev.clear()
+            state['servers_scanned'] = 0
+            state['is_running'] = True
+            print(f'Scanning at {state["scan_rate"]} pkts/s', flush=True)
+            await run_scan(pool)
+            state['is_running'] = False
+            if not _restart.is_set():
+                break
+            _restart.clear()
+            print(f'Restarting with rate {state["scan_rate"]}...', flush=True)
 
 
 async def http_handler(reader, writer):
@@ -187,6 +194,10 @@ async def http_handler(reader, writer):
                 start_ev.set()
             elif cmd.startswith('rate:'):
                 state['scan_rate'] = int(cmd.split(':')[1])
+                print(f'Rate set to {state["scan_rate"]}, scheduling restart', flush=True)
+                if state['is_running']:
+                    _restart.set()
+                    stop_ev.set()
             elif cmd.startswith('force_rescan:'):
                 ip = cmd.split(':', 1)[1]
                 p = await asyncpg.create_pool(host=PG_HOST, database=PG_DB,
