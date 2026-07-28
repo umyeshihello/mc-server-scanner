@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 from threading import Thread
@@ -7,9 +8,9 @@ from mcstatus import JavaServer
 
 from mc_whitelist import check_whitelist
 
-WEBHOOK = 'https://canary.discord.com/api/webhooks/1387291621833445497/44nJ6UoSAZHhmbS9dmVUjO3a3BqD1OpJGlQlnTywQ5HPZLRxY72zrecpFpc9U-PVh9_W'
+WEBHOOK = os.environ.get('WEBHOOK_URL') or 'https://canary.discord.com/api/webhooks/1387291621833445497/44nJ6UoSAZHhmbS9dmVUjO3a3BqD1OpJGlQlnTywQ5HPZLRxY72zrecpFpc9U-PVh9_W'
 PORT = 25565
-SCAN_RATE = 500
+SCAN_RATE = int(os.environ.get('SCAN_RATE', '1000'))
 
 
 def get_ips(command, shell=True):
