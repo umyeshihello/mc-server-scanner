@@ -238,29 +238,28 @@ async def main():
     await write_status(pool, False, scan_rate, counter[0])
 
     while True:
-        cmd = await poll_control(pool)
-        if cmd and cmd.startswith('rate:'):
-            scan_rate = int(cmd.split(':')[1])
-            print(f'Rate updated to {scan_rate}')
-            cmd = None
-
-        if cmd == 'start':
-            await write_status(pool, True, scan_rate, counter[0])
-            await run_scanner(pool, scan_rate, counter)
-            await write_status(pool, False, scan_rate, counter[0])
-            print('Scanner stopped. Waiting for start command...')
-
-        # Idle loop while stopped
+        # Idle — waiting for start command
+        await write_status(pool, False, scan_rate, counter[0])
         while True:
-            await write_status(pool, False, scan_rate, counter[0])
             cmd = await poll_control(pool)
             if cmd == 'start':
                 break
             if cmd and cmd.startswith('rate:'):
                 scan_rate = int(cmd.split(':')[1])
                 print(f'Rate updated to {scan_rate} (idle)')
-                cmd = None
-            await asyncio.sleep(3)
+            await asyncio.sleep(0.5)
+
+        # Running
+        print('Start command received.')
+        # Re-read the latest rate from status (user may have set it while idle)
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow('SELECT scan_rate FROM scanner_status WHERE id = 1')
+            if row:
+                scan_rate = row['scan_rate']
+        await write_status(pool, True, scan_rate, counter[0])
+        await run_scanner(pool, scan_rate, counter)
+        await write_status(pool, False, scan_rate, counter[0])
+        print('Scanner stopped.')
 
 
 if __name__ == '__main__':
