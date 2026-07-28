@@ -164,9 +164,7 @@
 			</thead>
 			<tbody>
 				{#each data.servers as s, i}
-					<tr style="border-top:1px solid #eee;background:{i % 2 === 0 ? '#fff' : '#f8f9fa'}"
-						onmouseover="this.style.background='#eef'"
-						onmouseout="this.style.background='{i % 2 === 0 ? '#fff' : '#f8f9fa'}'">
+					<tr style="border-top:1px solid #eee;background:{i % 2 === 0 ? '#fff' : '#f8f9fa'}">
 						<td style="padding:8px 12px;font-family:monospace">{s.ip}:{s.port}</td>
 						<td style="padding:8px 12px">{s.version_name || '-'}</td>
 						<td style="padding:8px 12px;text-align:center">{s.players_online}/{s.players_max}</td>

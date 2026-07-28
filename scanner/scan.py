@@ -167,40 +167,39 @@ async def run_scanner(pool, scan_rate, counter):
 
     try:
         while True:
-            # Check for stop command before each line read (with timeout)
-            cmd_task = asyncio.create_task(poll_control(pool))
-            line_task = asyncio.create_task(proc.stdout.readline())
+            # Check for commands between reads
+            cmd = await poll_control(pool)
+            if cmd == 'stop':
+                print('\nStop command received.')
+                await flush_pending()
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                return
+            if cmd and cmd.startswith('rate:'):
+                scan_rate = int(cmd.split(':')[1])
+                print(f'Rate updated to {scan_rate} (takes effect next scan)')
 
-            done, _ = await asyncio.wait(
-                [cmd_task, line_task],
-                return_when=asyncio.FIRST_COMPLETED
-            )
+            # Read next line with timeout so we can check for commands
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
 
-            if cmd_task in done:
-                command = cmd_task.result()
-                if command in ('stop', 'STOP'):
-                    print('\nStop command received.')
+            if not line:
+                break
+
+            m = ip_re.search(line)
+            if m:
+                ip = m.group().decode()
+                print(f'→ {ip}')
+                task = asyncio.create_task(check_one(ip, pool, sem))
+                pending.append(task)
+                counter[0] += 1
+                if len(pending) >= 50:
                     await flush_pending()
-                    proc.terminate()
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=5)
-                    except asyncio.TimeoutError:
-                        proc.kill()
-                    return
-
-            if line_task in done:
-                line = await line_task
-                if not line:
-                    break
-                m = ip_re.search(line)
-                if m:
-                    ip = m.group().decode()
-                    print(f'→ {ip}')
-                    task = asyncio.create_task(check_one(ip, pool, sem))
-                    pending.append(task)
-                    counter[0] += 1
-                    if len(pending) >= 50:
-                        await flush_pending()
 
     except asyncio.CancelledError:
         for t in pending:
