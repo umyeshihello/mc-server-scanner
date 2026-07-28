@@ -69,10 +69,7 @@
 
 	async function setRate() {
 		const v = parseInt(rate_input);
-		if (v > 0 && v <= 1000000) {
-			await sendCommand('rate:' + v);
-			scan_rate = v;
-		}
+		if (v > 0 && v <= 1000000) await sendCommand('rate:' + v);
 	}
 
 	async function deleteServer(ip: string) {
@@ -95,40 +92,41 @@
 	}
 
 	onMount(() => {
-		// SSE: scanner status
-		const evtSource = new EventSource('/api/status/stream');
-		evtSource.onmessage = (e) => {
-			const s = JSON.parse(e.data);
-			is_running = s.is_running;
-			scan_rate = s.scan_rate;
-			total_servers = s.total_servers;
-			rate_input = String(s.scan_rate);
+		const poll = async () => {
+			try {
+				const r = await fetch('/api/status');
+				const s = await r.json();
+				is_running = s.is_running;
+				scan_rate = s.scan_rate;
+				total_servers = s.total_servers ?? s.servers_scanned ?? 0;
+				rate_input = String(s.scan_rate);
+			} catch {}
 		};
+		poll();
+		const iv = setInterval(poll, 2000);
 
-		// SSE: new scans
-		const scanSource = new EventSource('/api/new-scans/stream');
-		scanSource.onmessage = (e) => {
-			const rows = JSON.parse(e.data);
-			for (const row of rows) {
-				live_scans = [row, ...live_scans].slice(0, 50);
-			}
+		let lastId = 0;
+		const pollNew = async () => {
+			try {
+				const r = await fetch('/api/servers/since?id=' + lastId);
+				const rows = await r.json();
+				if (rows.length > 0) {
+					lastId = rows[rows.length - 1].id;
+					for (const row of rows) live_scans = [row, ...live_scans].slice(0, 50);
+				}
+			} catch {}
 		};
+		const iv2 = setInterval(pollNew, 3000);
 
-		return () => {
-			evtSource.close();
-			scanSource.close();
-		};
+		return () => { clearInterval(iv); clearInterval(iv2); };
 	});
 </script>
 
-<svelte:head>
-	<title>MC Server Scanner</title>
-</svelte:head>
+<svelte:head><title>MC Server Scanner</title></svelte:head>
 
 <div class="container">
 	<h1>🌍 MC Server Scanner</h1>
 
-	<!-- STATUS BAR -->
 	<div class="status-bar">
 		<span class="status-dot">
 			<span class="dot" class:dot-green={is_running} class:dot-red={!is_running}></span>
@@ -140,22 +138,19 @@
 		<span>Servers found: <b>{total_servers.toLocaleString()}</b></span>
 		<span class="spacer"></span>
 		<div class="rate-group">
-			<input type="number" bind:value={rate_input}
-				min="100" max="1000000" step="1000"
-				onkeydown={e => e.key === 'Enter' && setRate()}
-			/>
+			<input type="number" bind:value={rate_input} min="100" max="1000000" step="1000"
+				onkeydown={e => e.key === 'Enter' && setRate()} />
 			<button class="btn-blue" onclick={setRate}>Set Rate</button>
 		</div>
 		<button class="btn-toggle" class:btn-stop={is_running} class:btn-start={!is_running}
-			onclick={() => sendCommand(is_running ? 'stop' : 'start')}
-		>{is_running ? '⏹ Stop' : '▶ Start'}</button>
+			onclick={() => sendCommand(is_running ? 'stop' : 'start')}>
+			{is_running ? '⏹ Stop' : '▶ Start'}
+		</button>
 	</div>
 
-	<!-- SEARCH / FILTER -->
 	<div class="search-row">
 		<input type="text" placeholder="Search IP or version..." bind:value={search}
-			onkeydown={e => e.key === 'Enter' && handleSearch()}
-		/>
+			onkeydown={e => e.key === 'Enter' && handleSearch()} />
 		<button class="btn-blue" onclick={handleSearch}>Search</button>
 		<select bind:value={wl_filter} onchange={handleWlFilter}>
 			<option value="">All statuses</option>
@@ -166,7 +161,6 @@
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
 	</div>
 
-	<!-- LIVE NEW SCANS -->
 	{#if live_scans.length > 0}
 		<div class="live-box">
 			<h3>📡 Live New Scans</h3>
@@ -181,7 +175,6 @@
 		</div>
 	{/if}
 
-	<!-- TABLE -->
 	<div class="table-wrap">
 		<table>
 			<thead>
@@ -211,7 +204,7 @@
 						</td>
 						<td class="center links">
 							<a href="https://ipinfo.io/{s.ip}" target="_blank">ipinfo</a>
-							<span class="sep">·</span>
+							<span class="sep"> · </span>
 							<a href="https://www.shodan.io/host/{s.ip}" target="_blank">shodan</a>
 						</td>
 					</tr>
@@ -223,7 +216,6 @@
 		</table>
 	</div>
 
-	<!-- PAGINATION -->
 	{#if data.total_pages > 1}
 		<div class="pagination">
 			{#if data.page > 1}

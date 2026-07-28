@@ -152,7 +152,11 @@ async def run_masscan(pool, rate, sem):
                     print(f'Force rescan: {target}')
                     asyncio.create_task(check_one(target, pool, sem))
 
-            line = await asyncio.wait_for(proc.stdout.readline(), timeout=0.5)
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+
             if not line:
                 break
             m = ip_re.search(line)
