@@ -122,7 +122,7 @@ async def check_one(ip, pool, sem):
         try:
             server = JavaServer(ip, PORT, timeout=10)
             status = await server.async_status()
-            if not status.version.name:
+            if not status.version or not status.version.name:
                 return  # No version reported — not a real MC server
 
             wl = check_whitelist(ip, PORT, version_name=status.version.name)
@@ -235,16 +235,16 @@ async def main():
     counter = [0]
 
     print(f'Scanner starting. Default rate: {scan_rate} pkts/s')
+    await write_status(pool, False, scan_rate, counter[0])
 
     while True:
-        # Check for start command / auto-start
         cmd = await poll_control(pool)
         if cmd and cmd.startswith('rate:'):
             scan_rate = int(cmd.split(':')[1])
             print(f'Rate updated to {scan_rate}')
             cmd = None
 
-        if cmd == 'start' or cmd is None:
+        if cmd == 'start':
             await write_status(pool, True, scan_rate, counter[0])
             await run_scanner(pool, scan_rate, counter)
             await write_status(pool, False, scan_rate, counter[0])
