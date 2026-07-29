@@ -102,7 +102,8 @@ def masscan_reader(rate: int, ip_queue: asyncio.Queue, loop: asyncio.AbstractEve
     """Thread: run masscan, push IPs to queue. Stops when stop_ev is set."""
     cmd = f'masscan 0.0.0.0/0 -p{PORT} --exclude 255.255.255.255 --exclude 6.0.0.0/8 '\
           f'--exclude 7.0.0.0/8 --exclude 11.0.0.0/8 --exclude 21.0.0.0/8 --exclude 22.0.0.0/8 '\
-          f'--exclude 26.0.0.0/8 --exclude 30.0.0.0/8 --exclude 40.0.0.0/8 --exclude 44.0.0.0/8 '\
+          f'--exclude 26.0.0.0/8 --exclude 28.0.0.0/8 --exclude 29.0.0.0/8 --exclude 30.0.0.0/8 '\
+          f'--exclude 33.0.0.0/8 --exclude 40.0.0.0/8 --exclude 44.0.0.0/8 '\
           f'--exclude 50.0.0.0/8 --exclude 55.0.0.0/8 --exclude 56.0.0.0/8 --exclude 214.0.0.0/8 '\
           f'--exclude 215.0.0.0/8 --max-rate {rate}'
     print(f'[thr] {cmd}', flush=True)
