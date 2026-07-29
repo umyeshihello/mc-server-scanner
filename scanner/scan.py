@@ -39,24 +39,32 @@ async def ensure_schema(pool):
             port INTEGER NOT NULL DEFAULT 25565, version_name TEXT,
             players_online INTEGER DEFAULT 0, players_max INTEGER DEFAULT 0,
             latency_ms DOUBLE PRECISION, whitelisted BOOLEAN,
+            motd TEXT, icon TEXT,
             last_seen TIMESTAMPTZ DEFAULT NOW(), UNIQUE(ip, port))
         ''')
         for col in ['version_name', 'whitelisted', 'players_online', 'last_seen']:
             await conn.execute(f'CREATE INDEX IF NOT EXISTS idx_servers_{col} ON servers({col} DESC)')
+        # Add new columns if missing (existing DBs)
+        for col, typ in [('motd', 'TEXT'), ('icon', 'TEXT')]:
+            try:
+                await conn.execute(f'ALTER TABLE servers ADD COLUMN IF NOT EXISTS {col} {typ}')
+            except Exception:
+                pass
 
 
 async def upsert_server(pool, data):
     async with pool.acquire() as conn:
         await conn.execute('''
-            INSERT INTO servers (ip,port,version_name,players_online,players_max,latency_ms,whitelisted,last_seen)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+            INSERT INTO servers (ip,port,version_name,players_online,players_max,latency_ms,whitelisted,motd,icon,last_seen)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
             ON CONFLICT (ip,port) DO UPDATE SET
             version_name=EXCLUDED.version_name, players_online=EXCLUDED.players_online,
             players_max=EXCLUDED.players_max, latency_ms=EXCLUDED.latency_ms,
-            whitelisted=EXCLUDED.whitelisted, last_seen=NOW()
+            whitelisted=EXCLUDED.whitelisted, motd=EXCLUDED.motd, icon=EXCLUDED.icon, last_seen=NOW()
         ''', data['ip'], data.get('port', PORT), data.get('version_name'),
             data.get('players_online', 0), data.get('players_max', 0),
-            data.get('latency_ms'), data.get('whitelisted'))
+            data.get('latency_ms'), data.get('whitelisted'),
+            data.get('motd'), data.get('icon'))
 
 
 async def check_one(ip, pool, sem):
@@ -68,9 +76,22 @@ async def check_one(ip, pool, sem):
             if not st.version or not st.version.name:
                 print(f'  ✗ {ip}  no version', flush=True); return
             wl = check_whitelist(ip, PORT, version_name=st.version.name)
+            # MOTD — serialize complex chat components as JSON, use raw string otherwise
+            motd = None
+            if st.description:
+                if isinstance(st.description, str):
+                    motd = st.description
+                else:
+                    try:
+                        import json
+                        motd = json.dumps(st.description)
+                    except Exception:
+                        motd = str(st.description)
+            icon = getattr(st, 'favicon', None)
             d = {'ip': ip, 'port': PORT, 'version_name': st.version.name,
                  'players_online': st.players.online, 'players_max': st.players.max,
-                 'latency_ms': round(st.latency, 2), 'whitelisted': wl}
+                 'latency_ms': round(st.latency, 2), 'whitelisted': wl,
+                 'motd': motd, 'icon': icon}
             print(f'  ✓ {ip}  {st.version.name}  {st.players.online}/{st.players.max}  wl={wl}', flush=True)
             await upsert_server(pool, d)
         except Exception as e:

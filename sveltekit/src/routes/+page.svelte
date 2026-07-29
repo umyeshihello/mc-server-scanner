@@ -25,6 +25,26 @@
 		return '#95a5a6';
 	}
 
+	function cleanMotd(m: string | null): string {
+		if (!m) return '';
+		let t = m;
+		if (t.startsWith('{') || t.startsWith('[')) {
+			try {
+				const o = JSON.parse(t);
+				const extract = (x: any): string => {
+					if (typeof x === 'string') return x;
+					if (x?.text) return x.text + (x.extra ? x.extra.map((e: any) => typeof e === 'string' ? e : extract(e)).join('') : '');
+					return '';
+				};
+				if (Array.isArray(o)) return o.map(extract).join('');
+				return extract(o);
+			} catch {}
+		}
+		t = t.replace(/§[0-9a-fk-or]/gi, '');
+		t = t.replace(/<[^>]+>/g, '');
+		return t.slice(0, 120);
+	}
+
 	function sortUrl(col: string): string {
 		const params = new URLSearchParams($page.url.searchParams);
 		const currentDir = params.get('dir') === 'asc' ? 'desc' : 'asc';
@@ -118,7 +138,6 @@
 		};
 		poll();
 		const iv = setInterval(poll, 2000);
-
 		let lastId = 0;
 		const pollNew = async () => {
 			try {
@@ -131,7 +150,6 @@
 			} catch {}
 		};
 		const iv2 = setInterval(pollNew, 3000);
-
 		return () => { clearInterval(iv); clearInterval(iv2); };
 	});
 </script>
@@ -193,7 +211,7 @@
 		<table>
 			<thead>
 				<tr>
-					<th onclick={() => window.location.href = sortUrl('ip')}>IP{sortArrow('ip')}</th>
+					<th onclick={() => window.location.href = sortUrl('ip')}>Server{sortArrow('ip')}</th>
 					<th onclick={() => window.location.href = sortUrl('version_name')}>Version{sortArrow('version_name')}</th>
 					<th onclick={() => window.location.href = sortUrl('players_online')}>Players{sortArrow('players_online')}</th>
 					<th onclick={() => window.location.href = sortUrl('latency_ms')}>Latency{sortArrow('latency_ms')}</th>
@@ -206,7 +224,17 @@
 			<tbody>
 				{#each data.servers as s, i}
 					<tr class:row-even={i % 2 === 0} class:row-odd={i % 2 !== 0}>
-												<td class="mono" onclick={() => copyIp(s.ip)} title="Click to copy">{s.ip}:{s.port}</td>
+						<td class="server-cell">
+							{#if s.icon}
+								<img src={s.icon as string} alt="" class="server-icon" />
+							{/if}
+							<div class="server-info">
+								<span class="mono copy-ip" onclick={() => copyIp(s.ip)} title="Click to copy">{s.ip}:{s.port}</span>
+								{#if s.motd}
+									<span class="motd-preview" title={cleanMotd(s.motd as string)}>{cleanMotd(s.motd as string)}</span>
+								{/if}
+							</div>
+						</td>
 						<td>{s.version_name || '-'}</td>
 						<td class="center">{s.players_online}/{s.players_max}</td>
 						<td class="right">{s.latency_ms ? `${s.latency_ms}ms` : '-'}</td>
@@ -301,8 +329,15 @@
 	tbody td { padding:8px 12px; border-top:1px solid #21262d; }
 	.row-even { background:#0d1117; }
 	.row-odd { background:#161b22; }
+
+	.server-cell { display:flex; align-items:center; gap:8px; }
+	.server-icon { width:32px; height:32px; border-radius:4px; image-rendering:pixelated; flex-shrink:0; }
+	.server-info { display:flex; flex-direction:column; gap:2px; min-width:0; }
+	.copy-ip { cursor:pointer; }
+	.copy-ip:hover { color:#58a6ff; }
+	.motd-preview { font-size:11px; color:#8b949e; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; cursor:help; }
+
 	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
-	.mono[onclick] { cursor:pointer; }
 	.center { text-align:center; }
 	.right { text-align:right; }
 	.small { font-size:12px; }
