@@ -273,7 +273,16 @@ def _login_probe_full(ip, port, proto, timeout=6):
                 return None, False
             return None, True
 
-        if pid == 0x03:  # Login Success (no encryption needed)
+        if pid == 0x03:  # Login Success — read PLAY state for whitelist kick
+            try:
+                pid2, data2 = _recv_raw(sock)
+                if pid2 == 0x00:
+                    raw = data2.lower()
+                    if b'whitelist' in raw or b'not allow' in raw or b'not_whitelisted' in raw:
+                        sock.close()
+                        return True, True
+            except (socket.timeout, ConnectionError):
+                pass
             sock.close()
             return False, True
 
@@ -393,7 +402,6 @@ def _probe_handshake(ip, port, proto, timeout=4):
         _send(sock, 0x00, _build_login_start('MayaBot', proto))
 
         pid, data = _recv_raw(sock)
-        sock.close()
 
         if pid == 0x00:  # Disconnect
             # Scan raw bytes for keywords (handles new 1.20.5+ text component format)
@@ -404,7 +412,17 @@ def _probe_handshake(ip, port, proto, timeout=4):
                 return None, False
             return None, True
 
-        if pid == 0x03:  # Login Success
+        if pid == 0x03:  # Login Success — read PLAY state for whitelist kick
+            try:
+                pid2, data2 = _recv_raw(sock)
+                if pid2 == 0x00:
+                    raw = data2.lower()
+                    if b'whitelist' in raw or b'not allow' in raw or b'not_whitelisted' in raw:
+                        sock.close()
+                        return True, True
+            except (socket.timeout, ConnectionError):
+                pass
+            sock.close()
             return False, True
 
         if pid == 0x01:  # Encryption Request — can't determine whitelist
