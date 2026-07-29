@@ -87,7 +87,7 @@ async def check_one(ip, pool, sem):
                         motd = json.dumps(st.description)
                     except Exception:
                         motd = str(st.description)
-            icon = getattr(st, 'favicon', None)
+            icon = getattr(st, 'icon', None)
             d = {'ip': ip, 'port': PORT, 'version_name': st.version.name,
                  'players_online': st.players.online, 'players_max': st.players.max,
                  'latency_ms': round(st.latency, 2), 'whitelisted': wl,
