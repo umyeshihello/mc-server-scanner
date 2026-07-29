@@ -275,11 +275,12 @@
 
 <style>
 	:global(*) { box-sizing:border-box; margin:0; padding:0; }
-	:global(body) { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; background:#0d1117; color:#c9d1d9; }
+	:global(body) { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; background:#0d1117; color:#c9d1d9; overflow:hidden; }
+	:global(html) { overflow:hidden; }
 	a { color:#58a6ff; text-decoration:none; }
 	a:hover { text-decoration:underline; }
 
-	.container { max-width:1400px; margin:0 auto; padding:20px; }
+	.container { max-width:1400px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
 	h1 { margin:0 0 4px 0; font-size:24px; }
 
 	.status-bar {
@@ -326,7 +327,7 @@
 	table { width:100%; border-collapse:collapse; font-size:13px; }
 	thead th { padding:10px 12px; text-align:left; cursor:pointer; white-space:nowrap; background:#161b22; border-bottom:1px solid #30363d; font-weight:600; }
 	thead th:hover { color:#58a6ff; }
-	tbody td { padding:8px 12px; border-top:1px solid #21262d; }
+	tbody td { padding:8px 12px; border-top:1px solid #21262d; vertical-align:middle; }
 	.row-even { background:#0d1117; }
 	.row-odd { background:#161b22; }
 
