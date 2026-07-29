@@ -91,6 +91,19 @@
 		window.location.reload();
 	}
 
+	async function copyIp(ip: string) {
+		try {
+			await navigator.clipboard.writeText(ip);
+		} catch {
+			const el = document.createElement('textarea');
+			el.value = ip;
+			document.body.appendChild(el);
+			el.select();
+			document.execCommand('copy');
+			document.body.removeChild(el);
+		}
+	}
+
 	onMount(() => {
 		const poll = async () => {
 			try {
@@ -193,7 +206,7 @@
 			<tbody>
 				{#each data.servers as s, i}
 					<tr class:row-even={i % 2 === 0} class:row-odd={i % 2 !== 0}>
-						<td class="mono">{s.ip}:{s.port}</td>
+												<td class="mono" onclick={() => copyIp(s.ip)} title="Click to copy">{s.ip}:{s.port}</td>
 						<td>{s.version_name || '-'}</td>
 						<td class="center">{s.players_online}/{s.players_max}</td>
 						<td class="right">{s.latency_ms ? `${s.latency_ms}ms` : '-'}</td>
@@ -289,6 +302,7 @@
 	.row-even { background:#0d1117; }
 	.row-odd { background:#161b22; }
 	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
+	.mono[onclick] { cursor:pointer; }
 	.center { text-align:center; }
 	.right { text-align:right; }
 	.small { font-size:12px; }
