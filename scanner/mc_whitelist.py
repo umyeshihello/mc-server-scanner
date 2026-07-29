@@ -339,14 +339,14 @@ def _login_probe_full(ip, port, proto, timeout=6):
                 msg3 = data3.lower()
                 if b'whitelist' in msg3 or b'not allow' in msg3 or b'not_whitelisted' in msg3:
                     return True, True
-                # Post-encryption disconnect without whitelist = login accepted = open
-                return False, True
+                # Post-encryption disconnect — can't determine whitelist
+                return None, True
 
             if pid3 == 0x02:  # Login Success (26.x format)
-                return False, True
+                return None, True
 
             if pid3 == 0x03:  # Login Success (pre-26.x format)
-                return False, True
+                return None, True
 
             return None, True
 
