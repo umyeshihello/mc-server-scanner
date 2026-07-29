@@ -323,7 +323,7 @@
 	.live-row { display:flex; gap:16px; font-size:13px; padding:4px 0; border-bottom:1px solid #21262d; }
 	.live-row:last-child { border-bottom:none; }
 
-	.table-wrap { overflow-x:auto; border:1px solid #30363d; border-radius:8px; }
+	.table-wrap { overflow-x:auto; overflow-y:hidden; border:1px solid #30363d; border-radius:8px; }
 	table { width:100%; border-collapse:collapse; font-size:13px; }
 	thead th { padding:10px 12px; text-align:left; cursor:pointer; white-space:nowrap; background:#161b22; border-bottom:1px solid #30363d; font-weight:600; }
 	thead th:hover { color:#58a6ff; }
