@@ -3,10 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
-use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::scanner::is_dod_block;
+use crate::scanner::{is_dod_block, IpChannel};
 
 static IP_ID: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
@@ -122,7 +121,7 @@ const PACKET_SIZE: usize = 40;
 pub async fn run_raw_scanner(
     config: RawScanConfig,
     stop_flag: Arc<AtomicBool>,
-    found_tx: mpsc::Sender<String>,
+    ip_chan: Arc<IpChannel>,
 ) {
     info!(
         "Raw SYN scanner: {} -> {} port {}, rate={} pkt/s",
@@ -226,7 +225,7 @@ pub async fn run_raw_scanner(
         };
         if sent > 0 { total_sent += sent as u64; }
 
-        drain_rx(rx_sock, &mut found_set, &mut total_found, &found_tx, config.port, &config.hosts_found);
+        drain_rx(rx_sock, &mut found_set, &mut total_found, &ip_chan, config.port, &config.hosts_found);
 
         if last_report.elapsed() >= Duration::from_secs(3) {
             info!("Scan: {total_sent} pkts sent, {total_found} hosts found");
@@ -248,7 +247,7 @@ fn drain_rx(
     rx_sock: i32,
     found: &mut std::collections::HashSet<u32>,
     total: &mut u64,
-    tx: &mpsc::Sender<String>,
+    ip_chan: &Arc<IpChannel>,
     port: u16,
     hosts_found: &Arc<std::sync::atomic::AtomicU64>,
 ) {
@@ -272,7 +271,8 @@ fn drain_rx(
         if found.insert(src_ip) {
             *total += 1;
             hosts_found.fetch_add(1, Ordering::SeqCst);
-            let _ = tx.try_send(ip_to_str(src_ip));
+            ip_chan.queue.lock().unwrap().push_back(ip_to_str(src_ip));
+            ip_chan.notify.notify_waiters();
         }
     }
 }

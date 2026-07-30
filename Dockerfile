@@ -1,23 +1,20 @@
-# Multi-stage build: compile Rust, then copy minimal binary
-FROM rust:slim-bookworm AS builder
-
-RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
-
+FROM lukemathwalker/cargo-chef:latest-rust-1 AS chef
 WORKDIR /app
-COPY crates/ ./crates/
-COPY Cargo.toml ./
 
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS builder
+COPY --from=planner /app/recipe.json recipe.json
+RUN cargo chef cook --release --recipe-path recipe.json
+COPY . .
 RUN cargo build --release --bin mc-scanner && \
     cp target/release/mc-scanner /mc-scanner
 
-# Runtime image
-FROM debian:bookworm-slim
-
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y ca-certificates libssl3 && rm -rf /var/lib/apt/lists/*
-
 COPY --from=builder /mc-scanner /usr/local/bin/mc-scanner
-
 EXPOSE 9123
-
 ENTRYPOINT ["mc-scanner"]
 CMD ["--host", "127.0.0.1", "--port", "9123"]

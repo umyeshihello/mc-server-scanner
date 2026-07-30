@@ -1,8 +1,9 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use mc_proto::probe::query_server;
@@ -45,13 +46,13 @@ pub fn ip_to_u32(a: u8, b: u8, c: u8, d: u8) -> u32 {
 }
 
 pub fn u32_to_ip(val: u32) -> String {
-    format!(
-        "{}.{}.{}.{}",
-        (val >> 24) & 0xFF,
-        (val >> 16) & 0xFF,
-        (val >> 8) & 0xFF,
-        val & 0xFF
-    )
+    format!("{}.{}.{}.{}", (val >> 24) & 0xFF, (val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF)
+}
+
+/// Shared channel between SYN scanner and probe workers.
+pub struct IpChannel {
+    pub queue: Mutex<VecDeque<String>>,
+    pub notify: Notify,
 }
 
 /// Check if an IP is in a DoD block.
@@ -153,7 +154,10 @@ pub async fn run_scanner(
     state.hosts_found.store(0, Ordering::SeqCst);
 
     // Channel for discovered IPs from SYN scanner → probe workers
-    let (found_tx, found_rx) = mpsc::channel::<String>(10_000);
+    let ip_chan = Arc::new(IpChannel {
+        queue: Mutex::new(VecDeque::new()),
+        notify: Notify::new(),
+    });
 
     // ── Raw SYN scanner (producer) ──
     let raw_state = state.clone();
@@ -165,15 +169,17 @@ pub async fn run_scanner(
         src_ip,
         hosts_found: state.hosts_found.clone(),
     };
+    let scan_chan = ip_chan.clone();
     let scan_handle = tokio::spawn(async move {
-        raw_scanner::run_raw_scanner(syn_config, raw_state.stop_flag.clone(), found_tx).await;
+        raw_scanner::run_raw_scanner(syn_config, raw_state.stop_flag.clone(), scan_chan).await;
     });
 
     // ── Probe workers (consumers) ──
     let probe_pool = pool.clone();
     let probe_state = state.clone();
+    let probe_chan = ip_chan.clone();
     let probe_handle = tokio::spawn(async move {
-        probe_task(probe_state, probe_pool, found_rx, probe_concurrency).await;
+        probe_task(probe_state, probe_pool, probe_chan, probe_concurrency).await;
     });
 
     let _ = tokio::join!(scan_handle, probe_handle);
@@ -186,13 +192,28 @@ pub async fn run_scanner(
 async fn probe_task(
     state: Arc<ScannerState>,
     pool: sqlx::PgPool,
-    mut found_rx: mpsc::Receiver<String>,
+    ip_chan: Arc<IpChannel>,
     concurrency: usize,
 ) {
     let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency));
     let mut handles = Vec::new();
 
-    while let Some(ip_str) = found_rx.recv().await {
+    loop {
+        if state.stop_flag.load(Ordering::SeqCst) { break; }
+
+        let ip_str = {
+            let mut q = ip_chan.queue.lock().unwrap();
+            q.pop_front()
+        };
+
+        let ip_str = match ip_str {
+            Some(s) => s,
+            None => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+
         if state.stop_flag.load(Ordering::SeqCst) { break; }
 
         let permit = semaphore.clone().acquire_owned().await.unwrap();
