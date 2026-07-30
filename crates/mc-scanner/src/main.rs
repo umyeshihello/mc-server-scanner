@@ -26,7 +26,7 @@ struct Cli {
     #[arg(long, default_value = "9123")]
     port: u16,
 
-    #[arg(long, default_value = "postgres://mcscanner:mcscanner_pass@localhost:5432/mcscanner")]
+    #[arg(long, env = "DATABASE_URL", default_value = "postgres://mcscanner:mcscanner_pass@localhost:5432/mcscanner")]
     database_url: String,
 
     #[arg(long, default_value = "10000")]
@@ -49,8 +49,8 @@ async fn main() {
         .await
         .expect("Failed to connect to PostgreSQL");
 
-    // Run migrations
-    sqlx::query(include_str!("../migrations/001_initial.sql"))
+    // Run migrations — use raw_sql for multi-statement DDL
+    sqlx::raw_sql(include_str!("../migrations/001_initial.sql"))
         .execute(&pool)
         .await
         .expect("Failed to run migrations");

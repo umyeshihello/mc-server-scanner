@@ -121,9 +121,15 @@ pub async fn list_servers(
 
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
 
-    let query_str = format!(
-        "SELECT * FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $2 OFFSET $3"
-    );
+    let query_str = if search_param.is_some() {
+        format!(
+            "SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $2 OFFSET $3"
+        )
+    } else {
+        format!(
+            "SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers ORDER BY {order_col} {order_dir} LIMIT $1 OFFSET $2"
+        )
+    };
 
     let servers = if let Some(ref param) = search_param {
         sqlx::query_as::<_, Server>(&query_str)
@@ -152,7 +158,7 @@ pub async fn get_server(
     pool: &PgPool,
     ip: &str,
 ) -> Result<Option<Server>, sqlx::Error> {
-    sqlx::query_as::<_, Server>("SELECT * FROM servers WHERE ip = $1::inet")
+    sqlx::query_as::<_, Server>("SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
         .bind(ip)
         .fetch_optional(pool)
         .await

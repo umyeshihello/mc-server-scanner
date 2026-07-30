@@ -1,6 +1,8 @@
 services:
   postgres:
     image: postgres:16-alpine
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_DB: mcscanner
       POSTGRES_USER: mcscanner
@@ -13,41 +15,18 @@ services:
       timeout: 3s
       retries: 5
 
-  scanner:
-    build: ./scanner
-    environment:
-      PG_HOST: postgres
-      PG_DB: mcscanner
-      PG_USER: mcscanner
-      PG_PASSWORD: ${PG_PASSWORD:-mcscanner_pass}
-      SCAN_RATE: ${SCAN_RATE:-10000}
-    cap_add:
-      - NET_RAW
-      - NET_ADMIN
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
   mc-scanner-rust:
-    build: /home/miku/mc-server-scanner-rs
+    build: .
+    network_mode: "host"
     environment:
-      DATABASE_URL: postgres://mcscanner:mcscanner_pass@postgres:5432/mcscanner
+      DATABASE_URL: postgres://mcscanner:${PG_PASSWORD:-mcscanner_pass}@localhost:5432/mcscanner?sslmode=disable
       RUST_LOG: info
     cap_add:
       - NET_RAW
-    depends_on:
-      postgres:
-        condition: service_healthy
     restart: unless-stopped
 
   sveltekit:
     build: ./sveltekit
-    environment:
-      PG_HOST: postgres
-      PG_DB: mcscanner
-      PG_USER: mcscanner
-      PG_PASSWORD: ${PG_PASSWORD:-mcscanner_pass}
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,9 +35,8 @@ services:
     build: ./nginx
     ports:
       - "8000:8000"
-    environment:
-      - HTTP_USER=${HTTP_USER:-admin}
-      - HTTP_PASS=${HTTP_PASS:-changeme}
+    extra_hosts:
+      - "mc-scanner-rust:host-gateway"
     depends_on:
       - sveltekit
 

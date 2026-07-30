@@ -62,54 +62,42 @@ pub fn is_dod_block(ip: u32) -> bool {
 
 /// Auto-detect the default network interface and source IP.
 fn detect_iface() -> (String, u32) {
-    // Try `ip route get 1.1.1.1` — most reliable on Linux
-    if let Ok(out) = std::process::Command::new("ip")
-        .args(["route", "get", "1.1.1.1"])
-        .output()
-    {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        // Parse: "1.1.1.1 via 10.0.0.1 dev eth0 src 10.0.0.5 uid 0"
-        let mut iface = "eth0".to_string();
-        let mut src_ip: u32 = 0;
-        for (i, word) in stdout.split_whitespace().enumerate() {
-            if word == "dev" {
-                if let Some(dev) = stdout.split_whitespace().nth(i + 1) {
-                    iface = dev.to_string();
-                }
-            }
-            if word == "src" {
-                if let Some(ip_str) = stdout.split_whitespace().nth(i + 1) {
+    // Scan the whole fib_trie for any non-loopback, non-private unicast IP assigned to this host
+    if let Ok(data) = std::fs::read_to_string("/proc/net/fib_trie") {
+        let lines: Vec<&str> = data.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("|-- ") {
+                if let Some(ip_str) = trimmed.strip_prefix("|-- ") {
                     if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
-                        src_ip = u32::from_be_bytes(ip.octets());
+                        // Check next line for /32 host LOCAL
+                        if i + 1 < lines.len() && lines[i + 1].trim().contains("host LOCAL") {
+                            if !ip.is_loopback() && !ip.is_private() && ip.octets() != [0, 0, 0, 0] {
+                                return (detect_iface_name(), u32::from_be_bytes(ip.octets()));
+                            }
+                        }
                     }
                 }
             }
         }
-        return (iface, src_ip);
     }
 
-    // Fallback: read default route from /proc/net/route
+    // Fallback: parse /proc/net/route for default interface
     if let Ok(data) = std::fs::read_to_string("/proc/net/route") {
         for line in data.lines().skip(1) {
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() >= 4 && parts[1] == "00000000" {
-                // Destination 0.0.0.0 = default route
                 let iface = parts[0].to_string();
-                // Try to get the IP of this interface
-                if let Ok(addr) = std::fs::read_to_string(format!("/sys/class/net/{iface}/address")) {
-                    let _ = addr; // MAC not needed here
-                }
-                // Get the IP from `ip addr show`
-                if let Ok(out2) = std::process::Command::new("ip")
-                    .args(["-4", "addr", "show", "dev", &iface])
-                    .output()
-                {
-                    let s = String::from_utf8_lossy(&out2.stdout);
-                    for line in s.lines() {
-                        if let Some(inet) = line.trim().strip_prefix("inet ") {
-                            if let Some(ip_str) = inet.split('/').next() {
+                // Read IP from /proc/net/fib_trie matching this interface
+                if let Ok(trie) = std::fs::read_to_string("/proc/net/fib_trie") {
+                    for line2 in trie.lines() {
+                        let t = line2.trim();
+                        if t.starts_with("|-- ") {
+                            if let Some(ip_str) = t.strip_prefix("|-- ") {
                                 if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
-                                    return (iface, u32::from_be_bytes(ip.octets()));
+                                    if !ip.is_loopback() {
+                                        return (iface, u32::from_be_bytes(ip.octets()));
+                                    }
                                 }
                             }
                         }
@@ -121,6 +109,18 @@ fn detect_iface() -> (String, u32) {
     }
 
     ("eth0".to_string(), 0)
+}
+
+fn detect_iface_name() -> String {
+    if let Ok(data) = std::fs::read_to_string("/proc/net/route") {
+        for line in data.lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 4 && parts[1] == "00000000" {
+                return parts[0].to_string();
+            }
+        }
+    }
+    "eth0".to_string()
 }
 
 /// The scan entry-point. Runs on a Tokio task.

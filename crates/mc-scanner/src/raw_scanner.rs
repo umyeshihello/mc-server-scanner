@@ -7,11 +7,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 const BATCH_SIZE: usize = 65536;
-const TX_BUF_SIZE: usize = 1024;
-const ETH_HDR: usize = 14;
-const IP_HDR: usize = 20;
-const TCP_HDR: usize = 20;
-const PACKET_SIZE: usize = ETH_HDR + IP_HDR + TCP_HDR;
+const TX_BUF_SIZE: usize = 65536;
 
 static IP_ID: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
@@ -89,97 +85,38 @@ fn tcp_checksum(src: u32, dst: u32, tcp: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-// ── Packet builder ──
+// ── Packet builder (IP + TCP only — kernel adds Ethernet) ──
 
-fn build_syn(
-    src_mac: &[u8; 6], dst_mac: &[u8; 6],
-    src_ip: u32, dst_ip: u32,
-    src_port: u16, dst_port: u16,
-    seq: u32,
-) -> [u8; PACKET_SIZE] {
-    let mut b = [0u8; PACKET_SIZE];
-    // Ethernet
-    b[0..6].copy_from_slice(dst_mac);
-    b[6..12].copy_from_slice(src_mac);
-    b[12..14].copy_from_slice(&[0x08, 0x00]);
-    // IP
-    b[14] = 0x45;
-    b[15] = 0x00;
-    (&mut b[16..18]).write_u16::<BigEndian>(40).unwrap();
-    (&mut b[18..20]).write_u16::<BigEndian>(IP_ID.fetch_add(1, Ordering::Relaxed)).unwrap();
-    b[20..22].copy_from_slice(&[0x40, 0x00]);
-    b[22] = 64;
-    b[23] = 6;
-    (&mut b[26..30]).write_u32::<BigEndian>(src_ip).unwrap();
-    (&mut b[30..34]).write_u32::<BigEndian>(dst_ip).unwrap();
-    let ck = ipv4_checksum(&b[14..34]);
-    (&mut b[24..26]).write_u16::<BigEndian>(ck).unwrap();
-    // TCP
-    (&mut b[34..36]).write_u16::<BigEndian>(src_port).unwrap();
-    (&mut b[36..38]).write_u16::<BigEndian>(dst_port).unwrap();
-    (&mut b[38..42]).write_u32::<BigEndian>(seq).unwrap();
-    (&mut b[42..46]).write_u32::<BigEndian>(0).unwrap();
-    b[46] = 0x50;
-    b[47] = 0x02; // SYN
-    (&mut b[48..50]).write_u16::<BigEndian>(65535).unwrap();
-    b[52..54].copy_from_slice(&[0x00, 0x00]);
-    let ck = tcp_checksum(src_ip, dst_ip, &b[34..54]);
-    (&mut b[50..52]).write_u16::<BigEndian>(ck).unwrap();
+fn build_syn(src_ip: u32, dst_ip: u32, src_port: u16, dst_port: u16, seq: u32) -> [u8; 40] {
+    let mut b = [0u8; 40];
+    // IP header (20 bytes)
+    b[0] = 0x45;
+    b[1] = 0x00;
+    (&mut b[2..4]).write_u16::<BigEndian>(40).unwrap();
+    (&mut b[4..6]).write_u16::<BigEndian>(IP_ID.fetch_add(1, Ordering::Relaxed)).unwrap();
+    b[6..8].copy_from_slice(&[0x40, 0x00]);
+    b[8] = 64;
+    b[9] = 6;
+    (&mut b[12..16]).write_u32::<BigEndian>(src_ip).unwrap();
+    (&mut b[16..20]).write_u32::<BigEndian>(dst_ip).unwrap();
+    let ck = ipv4_checksum(&b[..20]);
+    (&mut b[10..12]).write_u16::<BigEndian>(ck).unwrap();
+    // TCP header (20 bytes)
+    (&mut b[20..22]).write_u16::<BigEndian>(src_port).unwrap();
+    (&mut b[22..24]).write_u16::<BigEndian>(dst_port).unwrap();
+    (&mut b[24..28]).write_u32::<BigEndian>(seq).unwrap();
+    (&mut b[28..32]).write_u32::<BigEndian>(0).unwrap();
+    b[32] = 0x50;
+    b[33] = 0x02; // SYN
+    (&mut b[34..36]).write_u16::<BigEndian>(65535).unwrap();
+    b[38..40].copy_from_slice(&[0x00, 0x00]);
+    let ck = tcp_checksum(src_ip, dst_ip, &b[20..40]);
+    (&mut b[36..38]).write_u16::<BigEndian>(ck).unwrap();
     b
 }
 
-// ── Interface helpers ──
-
-fn get_mac(iface: &str) -> Option<[u8; 6]> {
-    let data = std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).ok()?;
-    let s = data.trim();
-    let mut mac = [0u8; 6];
-    for (i, b) in s.split(':').enumerate().take(6) {
-        mac[i] = u8::from_str_radix(b, 16).ok()?;
-    }
-    Some(mac)
-}
-
-fn mk_filter(code: u32, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
-    libc::sock_filter { code: code as u16, jt, jf, k }
-}
-
-fn bpf_filter_code(port: u16) -> Vec<libc::sock_filter> {
-    vec![
-        mk_filter(libc::BPF_LD | libc::BPF_W | libc::BPF_LEN, 0, 0, 0),
-        mk_filter(libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K, 7, 0, 54),
-        mk_filter(libc::BPF_LD | libc::BPF_H | libc::BPF_ABS, 0, 0, 12),
-        mk_filter(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 5, 0, 0x0800),
-        mk_filter(libc::BPF_LD | libc::BPF_B | libc::BPF_ABS, 0, 0, 23),
-        mk_filter(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 3, 0, 6),
-        mk_filter(libc::BPF_LD | libc::BPF_B | libc::BPF_ABS, 0, 0, 33),
-        mk_filter(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, 1, 0, 0x12),
-        mk_filter(libc::BPF_LD | libc::BPF_H | libc::BPF_ABS, 0, 0, 36),
-        mk_filter(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, 0, port as u32),
-        mk_filter(libc::BPF_RET | libc::BPF_K, 0, 0, 65535),
-        mk_filter(libc::BPF_RET | libc::BPF_K, 0, 0, 0),
-    ]
-}
-
-/// Attach a BPF filter to a raw socket to receive SYN-ACK packets.
-/// Must be called before any .await since sock_fprog contains a raw pointer.
-fn setup_bpf(rx_sock: i32, port: u16) {
-    let filter_code = bpf_filter_code(port);
-    let prog = libc::sock_fprog {
-        len: filter_code.len() as u16,
-        filter: filter_code.as_ptr() as *mut libc::sock_filter,
-    };
-    unsafe {
-        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER,
-            &prog as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::sock_fprog>() as u32);
-        let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
-        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_RCVTIMEO,
-            &tv as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::timeval>() as u32);
-    }
-    // prog.filter is consumed by kernel — the local variables drop safely after
-}
+/// Packet size (IP+TCP).
+const PACKET_SIZE: usize = 40;
 
 // ── Main scanner ──
 
@@ -189,27 +126,32 @@ pub async fn run_raw_scanner(
     found_tx: mpsc::Sender<String>,
 ) {
     info!(
-        "Raw SYN scanner: {} -> {} port {}, rate={} pkt/s, iface={}",
+        "Raw SYN scanner: {} -> {} port {}, rate={} pkt/s",
         ip_to_str(config.start_ip), ip_to_str(config.end_ip),
-        config.port, config.rate, config.iface,
+        config.port, config.rate,
     );
 
-    let src_mac = get_mac(&config.iface).unwrap_or([0u8; 6]);
-    let dst_mac = [0xFFu8; 6];
-
+    // TX: raw IP socket, IP_HDRINCL lets us provide our own IP header.
     let tx_sock = unsafe {
-        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_RAW as i32);
         if fd < 0 { warn!("TX socket failed — need CAP_NET_RAW"); return; }
-        fd
-    };
-    let rx_sock = unsafe {
-        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_IP as u16).to_be() as i32);
-        if fd < 0 { warn!("RX socket failed"); return; }
+        let val: libc::c_int = 1;
+        libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_HDRINCL,
+            &val as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as u32);
         fd
     };
 
-    // BPF — must be done before any .await (raw pointer in sock_fprog)
-    setup_bpf(rx_sock, config.port);
+    // RX: AF_PACKET to capture incoming SYN-ACKs.
+    let rx_sock = unsafe {
+        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
+        if fd < 0 { warn!("RX socket failed"); return; }
+        let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO,
+            &tv as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::timeval>() as u32);
+        fd
+    };
 
     let mut permutor = IpPermutor::new(config.start_ip, config.end_ip);
     let mut seq = 12345u32;
@@ -221,24 +163,14 @@ pub async fn run_raw_scanner(
     let batch_ival = Duration::from_secs_f64(BATCH_SIZE as f64 / config.rate as f64);
     let mut batch_buf = Vec::with_capacity(TX_BUF_SIZE);
 
-    let addr = libc::sockaddr_ll {
-        sll_family: libc::AF_PACKET as u16,
-        sll_protocol: (libc::ETH_P_ALL as u16).to_be(),
-        sll_ifindex: 0,
-        sll_hatype: 0,
-        sll_pkttype: 0,
-        sll_halen: 6,
-        sll_addr: [0xFF; 8],
-    };
-
     while !stop_flag.load(Ordering::SeqCst) {
         let batch_start = Instant::now();
         batch_buf.clear();
 
-        for _ in 0..BATCH_SIZE.min(TX_BUF_SIZE) {
+        for _ in 0..BATCH_SIZE {
             match permutor.next() {
                 Some(ip) => {
-                    let pkt = build_syn(&src_mac, &dst_mac, config.src_ip, ip, sport, config.port, seq);
+                    let pkt = build_syn(config.src_ip, ip, sport, config.port, seq);
                     batch_buf.push(pkt);
                     seq = seq.wrapping_add(1);
                     sport = sport.wrapping_add(1);
@@ -254,12 +186,21 @@ pub async fn run_raw_scanner(
 
         if batch_buf.is_empty() { continue; }
 
+        // Send via AF_INET raw socket — extract dst IP from the crafted packet
         for pkt in &batch_buf {
             if stop_flag.load(Ordering::SeqCst) { break; }
+            let dst_ip = ((pkt[16] as u32) << 24) | ((pkt[17] as u32) << 16) |
+                         ((pkt[18] as u32) << 8) | (pkt[19] as u32);
+            let dst_addr = libc::sockaddr_in {
+                sin_family: libc::AF_INET as u16,
+                sin_port: 0,
+                sin_addr: libc::in_addr { s_addr: dst_ip.to_be() },
+                sin_zero: [0u8; 8],
+            };
             unsafe {
                 libc::sendto(tx_sock, pkt.as_ptr() as *const libc::c_void, PACKET_SIZE, 0,
-                    &addr as *const _ as *const libc::sockaddr,
-                    std::mem::size_of::<libc::sockaddr_ll>() as u32);
+                    &dst_addr as *const _ as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in>() as u32);
             }
         }
         total_sent += batch_buf.len() as u64;
@@ -281,6 +222,8 @@ pub async fn run_raw_scanner(
     unsafe { libc::close(tx_sock); libc::close(rx_sock); }
 }
 
+fn ip_to_be(v: u32) -> u32 { v.to_be() }
+
 fn drain_rx(
     rx_sock: i32,
     found: &mut std::collections::HashSet<u32>,
@@ -289,18 +232,22 @@ fn drain_rx(
     port: u16,
 ) {
     let mut buf = [0u8; 128];
-    for _ in 0..1024 {
+    for _ in 0..4096 {
         let n = unsafe {
             libc::recvfrom(rx_sock, buf.as_mut_ptr() as *mut libc::c_void, 128, 0,
                 std::ptr::null_mut(), std::ptr::null_mut())
         };
         if n <= 0 { break; }
-        if (n as usize) < 38 { continue; }
+        if (n as usize) < 54 { continue; } // min Ethernet+IP+TCP
+        // Check IP protocol = TCP
+        if buf[23] != 6 { continue; }
+        // Check TCP flags = SYN+ACK (0x12 at L2 offset 47 = 14+20+13)
+        if buf[47] & 0x12 != 0x12 { continue; }
+        // Check source port = 25565 (L2 offset 34 = 14+20)
+        let dport = (&buf[34..36]).read_u16::<BigEndian>().unwrap();
+        if dport != port { continue; }
+        // Extract source IP (L2 offset 26 = 14+12)
         let src_ip = (&buf[26..30]).read_u32::<BigEndian>().unwrap();
-        let tcp_flags = buf[33];
-        if tcp_flags & 0x12 != 0x12 { continue; }
-        let dst_port = (&buf[36..38]).read_u16::<BigEndian>().unwrap();
-        if dst_port != port { continue; }
         if found.insert(src_ip) {
             *total += 1;
             let _ = tx.try_send(ip_to_str(src_ip));
@@ -316,8 +263,6 @@ fn ip_to_u32(a: u8, b: u8, c: u8, d: u8) -> u32 {
     ((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | (d as u32)
 }
 
-// ── Tests ──
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,22 +271,16 @@ mod tests {
     fn test_permutor() {
         let mut p = IpPermutor::new(ip_to_u32(10,0,0,0), ip_to_u32(10,0,0,10));
         let mut seen = std::collections::HashSet::new();
-        while let Some(ip) = p.next() {
-            assert!(seen.insert(ip), "dupe {ip}");
-        }
+        while let Some(ip) = p.next() { assert!(seen.insert(ip), "dupe {ip}"); }
         assert_eq!(seen.len(), 10);
     }
 
     #[test]
     fn test_syn_packet() {
-        let sm = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
-        let dm = [0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB];
-        let pkt = build_syn(&sm, &dm, 0xC0A80001, 0x0A000001, 40000, 25565, 100);
-        assert_eq!(pkt.len(), 54);
-        assert_eq!(&pkt[0..6], &dm);
-        assert_eq!(&pkt[6..12], &sm);
-        assert_eq!(pkt[23], 6);
-        assert_eq!(pkt[47], 0x02);
+        let pkt = build_syn(0xC0A80001, 0x0A000001, 40000, 25565, 100);
+        assert_eq!(pkt.len(), 40);
+        assert_eq!(pkt[9], 6);  // TCP
+        assert_eq!(pkt[33], 0x02); // SYN
     }
 
     #[test]
@@ -349,10 +288,5 @@ mod tests {
         let tcp = [0u8; 20];
         let ck = tcp_checksum(0xC0A80001, 0x0A000001, &tcp);
         assert_ne!(ck, 0);
-    }
-
-    #[test]
-    fn test_mac() {
-        let _ = get_mac("lo");
     }
 }

@@ -1,8 +1,22 @@
 import type { PageLoad } from './$types';
-
-const API = '';
+import { browser } from '$app/environment';
 
 export const load: PageLoad = async ({ fetch, url }) => {
+	// On the server, SvelteKit's fetch can't route /api/* to the Rust backend.
+	// Skip SSR and let the client-side poll + onMount handle it.
+	if (!browser) {
+		return {
+			status: { is_running: false, scan_rate: 20000, servers_scanned: 0, discovered: 0 },
+			servers: [],
+			total: 0,
+			page: 1,
+			total_pages: 1,
+			search: '',
+			sort: 'last_seen',
+			dir: 'desc'
+		};
+	}
+
 	const page = url.searchParams.get('page') || '1';
 	const sort = url.searchParams.get('sort') || 'last_seen';
 	const dir = url.searchParams.get('dir') || 'desc';
@@ -12,8 +26,8 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	if (q) query += `&q=${encodeURIComponent(q)}`;
 
 	const [statusRes, serversRes] = await Promise.all([
-		fetch(`${API}/api/status`),
-		fetch(`${API}/api/servers${query}`)
+		fetch(`/api/status`),
+		fetch(`/api/servers${query}`)
 	]);
 
 	const status = statusRes.ok ? await statusRes.json() : { is_running: false, scan_rate: 20000, servers_scanned: 0, discovered: 0 };
