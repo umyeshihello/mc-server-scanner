@@ -166,6 +166,7 @@
 			onkeydown={e => e.key === 'Enter' && handleSearch()} />
 		<button class="btn-blue" onclick={handleSearch}>Search</button>
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
+		<a href="/stats" class="btn-blue thin">📊 Stats</a>
 	</div>
 
 	<!-- Server Table -->

@@ -197,3 +197,45 @@ pub async fn get_history_players(
     let players = db::get_scan_players(&state.pool, server.id, &scanned_at).await.unwrap_or_default();
     Ok(Json(serde_json::json!({"players": players, "scanned_at": scanned_at})))
 }
+
+pub async fn get_stats(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    let total_servers: Result<(i64,), _> = sqlx::query_as("SELECT count(*) FROM servers")
+        .fetch_one(&state.pool).await;
+    let total_history: Result<(i64,), _> = sqlx::query_as("SELECT count(*) FROM scan_history")
+        .fetch_one(&state.pool).await;
+    let total_players: Result<(i64,), _> = sqlx::query_as("SELECT count(*) FROM player_samples")
+        .fetch_one(&state.pool).await;
+
+    let server_size: Result<(String,), _> = sqlx::query_as(
+        "SELECT pg_size_pretty(pg_total_relation_size('servers'))"
+    ).fetch_one(&state.pool).await;
+    let history_size: Result<(String,), _> = sqlx::query_as(
+        "SELECT pg_size_pretty(pg_total_relation_size('scan_history'))"
+    ).fetch_one(&state.pool).await;
+    let player_size: Result<(String,), _> = sqlx::query_as(
+        "SELECT pg_size_pretty(pg_total_relation_size('player_samples'))"
+    ).fetch_one(&state.pool).await;
+    let db_size: Result<(String,), _> = sqlx::query_as(
+        "SELECT pg_size_pretty(pg_database_size(current_database()))"
+    ).fetch_one(&state.pool).await;
+
+    Json(serde_json::json!({
+        "tables": {
+            "servers": {
+                "rows": total_servers.unwrap_or((0,)).0,
+                "size": server_size.unwrap_or(("-".to_string(),)).0,
+            },
+            "scan_history": {
+                "rows": total_history.unwrap_or((0,)).0,
+                "size": history_size.unwrap_or(("-".to_string(),)).0,
+            },
+            "player_samples": {
+                "rows": total_players.unwrap_or((0,)).0,
+                "size": player_size.unwrap_or(("-".to_string(),)).0,
+            },
+        },
+        "total_db_size": db_size.unwrap_or(("-".to_string(),)).0,
+    }))
+}
