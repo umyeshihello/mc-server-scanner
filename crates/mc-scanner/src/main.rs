@@ -126,7 +126,7 @@ async fn main() {
 /// Refresh ALL known servers in the database with current status.
 async fn refresh_all_servers(pool: &sqlx::PgPool, state: Arc<ScannerState>) {
     let rows: Vec<(i64, String, i32)> = match sqlx::query_as(
-        "SELECT id, ip::text, port FROM servers ORDER BY last_seen ASC"
+        "SELECT id, ip::text, port FROM servers WHERE last_seen < NOW() - INTERVAL '6 hours' ORDER BY last_seen ASC"
     )
     .fetch_all(pool)
     .await
