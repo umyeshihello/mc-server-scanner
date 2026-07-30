@@ -155,10 +155,11 @@ pub async fn get_server_players(
     pool: &PgPool,
     server_id: i64,
 ) -> Result<Vec<PlayerSample>, sqlx::Error> {
+    // Players from the most recent scan batch (within 2s window to handle microsecond skew)
     sqlx::query_as::<_, PlayerSample>(
-        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at = (
-            SELECT scanned_at FROM player_samples WHERE server_id = $1 ORDER BY scanned_at DESC LIMIT 1
-        ) ORDER BY player_name",
+        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at > (
+            SELECT MAX(scanned_at) FROM player_samples WHERE server_id = $1
+        ) - interval '2 seconds' ORDER BY player_name",
     )
     .bind(server_id)
     .fetch_all(pool)

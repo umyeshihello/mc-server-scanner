@@ -159,7 +159,6 @@ pub async fn run_scanner(
         end_ip: range.end,
         port: range.port,
         rate: state.scan_rate.load(Ordering::SeqCst) as u32,
-        iface,
         src_ip,
     };
     let scan_handle = tokio::spawn(async move {
