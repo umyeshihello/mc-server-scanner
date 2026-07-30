@@ -97,7 +97,7 @@
 				<div class="players-grid">
 					{#each players as p}
 						<a href="https://namemc.com/profile/{p.player_uuid}" target="_blank" class="player-badge">
-							<img src="https://crafatar.com/avatars/{p.player_uuid}?size=24" alt="" class="player-avatar" />
+							<img src="https://api.mineatar.io/face/{p.player_uuid}" alt="" class="player-avatar" />
 							{p.player_name}
 						</a>
 					{/each}
