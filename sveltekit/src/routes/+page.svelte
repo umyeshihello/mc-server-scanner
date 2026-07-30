@@ -154,8 +154,8 @@
 				{is_running ? 'Scanning' : 'Idle'}
 			</span>
 			<span class="stat"><b>{scan_rate.toLocaleString()}</b> pkts/s</span>
-			<span class="stat"><b>{servers_scanned.toLocaleString()}</b> scanned</span>
-			<span class="stat"><b>{discovered.toLocaleString()}</b> online</span>
+			<span class="stat"><b>{servers_scanned.toLocaleString()}</b> probed</span>
+			<span class="stat"><b>{discovered.toLocaleString()}</b> found</span>
 			<span class="stat"><b>{total.toLocaleString()}</b> in DB</span>
 		</div>
 	</div>
