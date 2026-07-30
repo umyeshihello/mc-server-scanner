@@ -83,7 +83,7 @@ async fn main() {
                 end: ip_to_u32(223, 255, 255, 255),
                 port: 25565,
             },
-            50,
+            200,
         )
         .await;
         info!("Scan complete. Exiting.");

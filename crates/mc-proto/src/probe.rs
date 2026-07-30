@@ -6,7 +6,7 @@ use tokio::time::{timeout, Duration};
 
 use crate::StatusResponse;
 
-const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Query a Minecraft server's status.
 pub async fn query_server(addr: &SocketAddr, protocol: i32) -> Result<StatusResponse> {

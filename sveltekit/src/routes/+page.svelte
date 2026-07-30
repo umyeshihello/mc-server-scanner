@@ -15,6 +15,7 @@
 	let scan_rate = $state(data.status.scan_rate);
 	let servers_scanned = $state(data.status.servers_scanned);
 	let discovered = $state(data.status.discovered);
+	let hosts_found = $state(data.status.hosts_found ?? 0);
 	let rate_input = $state(String(scan_rate));
 
 	async function loadPage(p: number) {
@@ -66,6 +67,7 @@
 				scan_rate = s.scan_rate;
 				servers_scanned = s.servers_scanned;
 				discovered = s.discovered;
+				hosts_found = s.hosts_found ?? 0;
 				rate_input = String(s.scan_rate);
 			}
 		}, 500);
@@ -156,6 +158,7 @@
 			<span class="stat"><b>{scan_rate.toLocaleString()}</b> pkts/s</span>
 			<span class="stat" title="IPs with port 25565 open that received a Minecraft protocol probe"><b>{servers_scanned.toLocaleString()}</b> probed</span>
 			<span class="stat" title="IPs that responded to the Minecraft handshake (confirmed servers)"><b>{discovered.toLocaleString()}</b> found</span>
+			<span class="stat" title="IPs that sent back a SYN-ACK (port 25565 open)"><b>{hosts_found.toLocaleString()}</b> hits</span>
 			<span class="stat"><b>{total.toLocaleString()}</b> in DB</span>
 		</div>
 	</div>

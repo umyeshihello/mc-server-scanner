@@ -19,6 +19,7 @@ pub struct RawScanConfig {
     pub port: u16,
     pub rate: u32,
     pub src_ip: u32,
+    pub hosts_found: Arc<std::sync::atomic::AtomicU64>,
 }
 
 // ── LCG Permutor ──
@@ -207,7 +208,7 @@ pub async fn run_raw_scanner(
         }
         total_sent += batch_buf.len() as u64;
 
-        drain_rx(rx_sock, &mut found_set, &mut total_found, &found_tx, config.port);
+        drain_rx(rx_sock, &mut found_set, &mut total_found, &found_tx, config.port, &config.hosts_found);
 
         if last_report.elapsed() >= Duration::from_secs(3) {
             info!("Scan: {total_sent} pkts sent, {total_found} hosts found");
@@ -231,6 +232,7 @@ fn drain_rx(
     total: &mut u64,
     tx: &mpsc::Sender<String>,
     port: u16,
+    hosts_found: &Arc<std::sync::atomic::AtomicU64>,
 ) {
     let mut buf = [0u8; 128];
     for _ in 0..4096 {
@@ -251,6 +253,7 @@ fn drain_rx(
         let src_ip = (&buf[26..30]).read_u32::<BigEndian>().unwrap();
         if found.insert(src_ip) {
             *total += 1;
+            hosts_found.fetch_add(1, Ordering::SeqCst);
             let _ = tx.try_send(ip_to_str(src_ip));
         }
     }

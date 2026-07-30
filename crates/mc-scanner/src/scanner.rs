@@ -15,6 +15,7 @@ pub struct ScannerState {
     pub scan_rate: AtomicU64,
     pub servers_scanned: AtomicU64,
     pub discovered: AtomicU64,
+    pub hosts_found: Arc<AtomicU64>,
     pub stop_flag: Arc<AtomicBool>,
 }
 
@@ -25,6 +26,7 @@ impl ScannerState {
             scan_rate: AtomicU64::new(10_000),
             servers_scanned: AtomicU64::new(0),
             discovered: AtomicU64::new(0),
+            hosts_found: Arc::new(AtomicU64::new(0)),
             stop_flag: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -148,6 +150,7 @@ pub async fn run_scanner(
     state.stop_flag.store(false, Ordering::SeqCst);
     state.servers_scanned.store(0, Ordering::SeqCst);
     state.discovered.store(0, Ordering::SeqCst);
+    state.hosts_found.store(0, Ordering::SeqCst);
 
     // Channel for discovered IPs from SYN scanner → probe workers
     let (found_tx, found_rx) = mpsc::channel::<String>(10_000);
@@ -160,6 +163,7 @@ pub async fn run_scanner(
         port: range.port,
         rate: state.scan_rate.load(Ordering::SeqCst) as u32,
         src_ip,
+        hosts_found: state.hosts_found.clone(),
     };
     let scan_handle = tokio::spawn(async move {
         raw_scanner::run_raw_scanner(syn_config, raw_state.stop_flag.clone(), found_tx).await;

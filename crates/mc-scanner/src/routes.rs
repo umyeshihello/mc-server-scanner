@@ -47,6 +47,7 @@ pub async fn get_status(State(state): State<Arc<AppState>>) -> Json<serde_json::
         "is_running": state.scanner_state.is_running.load(Ordering::SeqCst),
         "scan_rate": state.scanner_state.scan_rate.load(Ordering::SeqCst),
         "servers_scanned": state.scanner_state.servers_scanned.load(Ordering::SeqCst),
+        "hosts_found": state.scanner_state.hosts_found.load(Ordering::SeqCst),
         "discovered": state.scanner_state.discovered.load(Ordering::SeqCst),
     }))
 }
@@ -70,7 +71,7 @@ pub async fn post_control(
                         end: ip_to_u32(223, 255, 255, 255),
                         port: 25565,
                     },
-                    50,
+                    200,
                 )
                 .await;
             });
