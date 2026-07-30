@@ -1,0 +1,188 @@
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use tracing::warn;
+
+use crate::db;
+use crate::scanner::{self, ScannerState, ScanRange, ip_to_u32};
+
+pub struct AppState {
+    pub pool: sqlx::PgPool,
+    pub scanner_state: Arc<ScannerState>,
+}
+
+#[derive(Deserialize)]
+pub struct ListParams {
+    pub q: Option<String>,
+    pub sort: Option<String>,
+    pub dir: Option<String>,
+    pub page: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct CommandBody {
+    pub command: String,
+}
+
+#[derive(Deserialize)]
+pub struct RescanBody {
+    pub ip: String,
+}
+
+fn json_ok() -> impl IntoResponse {
+    Json(serde_json::json!({"ok": true}))
+}
+
+fn json_error(msg: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": msg})))
+}
+
+fn json_internal(msg: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": msg})))
+}
+
+pub async fn get_status(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "is_running": state.scanner_state.is_running.load(Ordering::SeqCst),
+        "scan_rate": state.scanner_state.scan_rate.load(Ordering::SeqCst),
+        "servers_scanned": state.scanner_state.servers_scanned.load(Ordering::SeqCst),
+        "discovered": state.scanner_state.discovered.load(Ordering::SeqCst),
+    }))
+}
+
+pub async fn post_control(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CommandBody>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match body.command.as_str() {
+        "start" => {
+            if state.scanner_state.is_running.load(Ordering::SeqCst) {
+                return (StatusCode::CONFLICT, Json(serde_json::json!({"error": "already running"})));
+            }
+            let pool = state.pool.clone();
+            let s = state.scanner_state.clone();
+            tokio::spawn(async move {
+                scanner::run_scanner(
+                    s, pool,
+                    ScanRange {
+                        start: ip_to_u32(0, 0, 0, 1),
+                        end: ip_to_u32(223, 255, 255, 255),
+                        port: 25565,
+                    },
+                    50,
+                )
+                .await;
+            });
+            (StatusCode::OK, Json(serde_json::json!({"ok": true})))
+        }
+        "stop" => {
+            state.scanner_state.stop_flag.store(true, Ordering::SeqCst);
+            (StatusCode::OK, Json(serde_json::json!({"ok": true})))
+        }
+        cmd if cmd.starts_with("rate:") => {
+            if let Some(rate_str) = cmd.strip_prefix("rate:") {
+                if let Ok(rate) = rate_str.parse::<u64>() {
+                    state.scanner_state.scan_rate.store(rate, Ordering::SeqCst);
+                }
+            }
+            (StatusCode::OK, Json(serde_json::json!({"ok": true})))
+        }
+        _ => json_error("unknown command"),
+    }
+}
+
+pub async fn list_servers(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let page = params.page.unwrap_or(1).max(1);
+    let sort = params.sort.as_deref().unwrap_or("last_seen");
+    let dir = params.dir.as_deref().unwrap_or("desc");
+    let search = params.q.as_deref();
+
+    match db::list_servers(&state.pool, search, sort, dir, page, 100).await {
+        Ok(resp) => Ok(Json(serde_json::json!(resp))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            Err(json_internal("database error"))
+        }
+    }
+}
+
+pub async fn get_server(
+    State(state): State<Arc<AppState>>,
+    Path(ip): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let server = match db::get_server(&state.pool, &ip).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"})))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            return Err(json_internal("database error"));
+        }
+    };
+
+    let server_id = server.id;
+    let history = db::get_server_history(&state.pool, server_id).await.unwrap_or_default();
+    let players = db::get_server_players(&state.pool, server_id).await.unwrap_or_default();
+
+    Ok(Json(serde_json::json!({
+        "server": server,
+        "history": history,
+        "players": players,
+    })))
+}
+
+pub async fn delete_server(
+    State(state): State<Arc<AppState>>,
+    Path(ip): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    match sqlx::query("DELETE FROM servers WHERE ip = $1::inet")
+        .bind(&ip)
+        .execute(&state.pool)
+        .await
+    {
+        Ok(r) if r.rows_affected() > 0 => Ok(Json(serde_json::json!({"ok": true}))),
+        Ok(_) => Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"})))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            Err(json_internal("database error"))
+        }
+    }
+}
+
+pub async fn rescan_server(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RescanBody>,
+) -> Json<serde_json::Value> {
+    let pool = state.pool.clone();
+    let s = state.scanner_state.clone();
+    let ip = body.ip.clone();
+
+    tokio::spawn(async move {
+        scanner::probe_one(&pool, &ip, 25565, &s).await;
+    });
+
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn clear_all(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    match sqlx::query("DELETE FROM servers")
+        .execute(&state.pool)
+        .await
+    {
+        Ok(_) => Ok(Json(serde_json::json!({"ok": true}))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            Err(json_internal("database error"))
+        }
+    }
+}
