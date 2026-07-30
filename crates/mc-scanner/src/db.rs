@@ -123,11 +123,11 @@ pub async fn list_servers(
 
     let query_str = if search_param.is_some() {
         format!(
-            "SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $2 OFFSET $3"
+            "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $2 OFFSET $3"
         )
     } else {
         format!(
-            "SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers ORDER BY {order_col} {order_dir} LIMIT $1 OFFSET $2"
+            "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers ORDER BY {order_col} {order_dir} LIMIT $1 OFFSET $2"
         )
     };
 
@@ -158,7 +158,7 @@ pub async fn get_server(
     pool: &PgPool,
     ip: &str,
 ) -> Result<Option<Server>, sqlx::Error> {
-    sqlx::query_as::<_, Server>("SELECT id, ip::text AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
+    sqlx::query_as::<_, Server>("SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
         .bind(ip)
         .fetch_optional(pool)
         .await
