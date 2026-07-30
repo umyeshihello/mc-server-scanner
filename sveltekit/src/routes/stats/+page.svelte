@@ -1,15 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	let stats = $state<any>(null);
-	let error = $state('');
+	let { data } = $props();
 
-	onMount(async () => {
-		try {
-			const r = await fetch('/api/stats');
-			if (r.ok) stats = await r.json();
-			else error = 'Failed to load stats';
-		} catch { error = 'Network error'; }
+	let stats = $state(data.stats);
+	let error = $state(data.error ?? '');
+
+	// If SSR didn't have data (e.g. client-side navigation), fetch it now
+	onMount(() => {
+		if (!stats && !error) {
+			fetch('/api/stats')
+				.then(r => r.ok ? r.json() : Promise.reject())
+				.then(d => stats = d)
+				.catch(() => error = 'Failed to load stats');
+		}
 	});
 </script>
 
@@ -37,7 +41,7 @@
 				<div class="stat-size large">{stats.total_db_size}</div>
 			</div>
 		</div>
-	{:else}
+	{:else if !error}
 		<p class="muted">Loading...</p>
 	{/if}
 </div>
