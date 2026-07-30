@@ -20,4 +20,4 @@ COPY --from=builder /mc-scanner /usr/local/bin/mc-scanner
 EXPOSE 9123
 
 ENTRYPOINT ["mc-scanner"]
-CMD ["--host", "0.0.0.0", "--port", "9123"]
+CMD ["--host", "127.0.0.1", "--port", "9123"]

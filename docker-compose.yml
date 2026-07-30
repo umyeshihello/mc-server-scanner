@@ -2,7 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: mcscanner
       POSTGRES_USER: mcscanner
@@ -27,6 +27,8 @@ services:
 
   sveltekit:
     build: ./sveltekit
+    ports:
+      - "127.0.0.1:3000:3000"
     restart: unless-stopped
     depends_on:
       postgres:
@@ -34,10 +36,7 @@ services:
 
   nginx:
     build: ./nginx
-    ports:
-      - "8000:8000"
-    extra_hosts:
-      - "mc-scanner-rust:host-gateway"
+    network_mode: "host"
     depends_on:
       - sveltekit
 
