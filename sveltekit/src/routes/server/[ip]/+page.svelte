@@ -14,6 +14,14 @@
 
 	import { page } from '$app/stores';
 
+	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
+
+	async function showHistoryPlayers(scanned_at: string) {
+		const r = await fetch(`/api/servers/${ip()}/history/${encodeURIComponent(scanned_at)}/players`);
+		if (r.ok) historyPlayers = await r.json();
+		else historyPlayers = { scanned_at, players: [] };
+	}
+
 	function fmtMotd(m: string | null): string {
 		if (!m) return '-';
 		return m.replace(/[§&][0-9a-fk-or]/gi, '');
@@ -124,13 +132,32 @@
 								<tr>
 									<td class="small">{new Date(h.scanned_at).toLocaleString()}</td>
 									<td>{h.version_name || '-'}</td>
-									<td class="center">{h.players_online ?? '?'}/{h.players_max ?? '?'}</td>
+									<td class="center"><button class="link-btn" onclick={() => showHistoryPlayers(h.scanned_at)}>{h.players_online ?? '?'}/{h.players_max ?? '?'}</button></td>
 									<td class="right">{h.latency_ms ? `${h.latency_ms.toFixed(0)}ms` : '-'}</td>
 									<td class="small muted">{fmtMotd(h.motd).slice(0, 60)}</td>
 								</tr>
 							{/each}
 						</tbody>
 					</table>
+				</div>
+			</div>
+		{/if}
+
+		{#if historyPlayers}
+			<div class="history-players-popup">
+				<div class="section-label">
+					Players at {new Date(historyPlayers.scanned_at).toLocaleString()}
+					<button class="link-btn" onclick={() => historyPlayers = null}>✕</button>
+				</div>
+				<div class="players-grid">
+					{#each historyPlayers.players as p}
+						<a href="https://namemc.com/profile/{p.player_uuid}" target="_blank" class="player-badge">
+							<img src="https://api.mineatar.io/face/{p.player_uuid}" alt="" class="player-avatar" />
+							{p.player_name}
+						</a>
+					{:else}
+						<span class="muted">No players online at that time.</span>
+					{/each}
 				</div>
 			</div>
 		{/if}
@@ -207,4 +234,8 @@
 	.not-found h2 { margin-bottom:8px; }
 	.not-found code { font-family:monospace; background:#21262d; padding:2px 6px; border-radius:3px; }
 	.not-found .btn-blue { margin-top:16px; }
+.link-btn { background:none; border:none; color:#58a6ff; cursor:pointer; padding:0; font:inherit; text-decoration:underline; }
+.link-btn:hover { color:#79c0ff; }
+.history-players-popup { margin-top:12px; padding:12px; background:#0d1117; border:1px solid #30363d; border-radius:6px; }
+.history-players-popup .section-label { display:flex; justify-content:space-between; align-items:center; }
 </style>

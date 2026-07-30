@@ -181,9 +181,25 @@ pub async fn get_server_players(
     server_id: i64,
 ) -> Result<Vec<PlayerSample>, sqlx::Error> {
     sqlx::query_as::<_, PlayerSample>(
-        "SELECT * FROM player_samples WHERE server_id = $1 ORDER BY scanned_at DESC LIMIT 100",
+        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at = (
+            SELECT scanned_at FROM player_samples WHERE server_id = $1 ORDER BY scanned_at DESC LIMIT 1
+        ) ORDER BY player_name",
     )
     .bind(server_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get_scan_players(
+    pool: &PgPool,
+    server_id: i64,
+    scanned_at: &str,
+) -> Result<Vec<PlayerSample>, sqlx::Error> {
+    sqlx::query_as::<_, PlayerSample>(
+        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at BETWEEN $2::timestamptz - interval '2 seconds' AND $2::timestamptz + interval '2 seconds' ORDER BY player_name",
+    )
+    .bind(server_id)
+    .bind(scanned_at)
     .fetch_all(pool)
     .await
 }

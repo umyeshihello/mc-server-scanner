@@ -187,3 +187,19 @@ pub async fn clear_all(
         }
     }
 }
+
+pub async fn get_history_players(
+    State(state): State<Arc<AppState>>,
+    Path((ip, scanned_at)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let server = match db::get_server(&state.pool, &ip).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "not found"})))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            return Err(json_internal("database error"));
+        }
+    };
+    let players = db::get_scan_players(&state.pool, server.id, &scanned_at).await.unwrap_or_default();
+    Ok(Json(serde_json::json!({"players": players, "scanned_at": scanned_at})))
+}
