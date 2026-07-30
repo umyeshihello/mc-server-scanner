@@ -179,17 +179,12 @@
 </div>
 
 <style>
-	:global(*) { box-sizing:border-box; margin:0; padding:0; }
-	:global(body) { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; background:#0d1117; color:#c9d1d9; }
-	:global(html), :global(body) { overflow:hidden; }
-	a { color:#58a6ff; text-decoration:none; }
-	a:hover { text-decoration:underline; }
+	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
+	.small { font-size:12px !important; }
 
 	.container { max-width:1000px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
 	.back-link { display:inline-block; margin-bottom:16px; font-size:14px; color:#8b949e; }
 	.back-link:hover { color:#58a6ff; }
-	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
-	.small { font-size:12px !important; }
 
 	.server-header {
 		display:flex; justify-content:space-between; align-items:center;

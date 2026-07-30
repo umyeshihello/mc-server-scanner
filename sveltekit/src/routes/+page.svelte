@@ -234,12 +234,7 @@
 </div>
 
 <style>
-	:global(*) { box-sizing:border-box; margin:0; padding:0; }
-	:global(body) { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif; background:#0d1117; color:#c9d1d9; }
-	:global(html), :global(body) { overflow:hidden; }
-	a { color:#58a6ff; text-decoration:none; }
-	a:hover { text-decoration:underline; }
-
+	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
 	.container { max-width:1400px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
 	h1 { font-size:24px; margin-bottom:12px; }
 

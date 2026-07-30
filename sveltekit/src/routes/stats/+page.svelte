@@ -1,14 +1,16 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+
 	let stats = $state<any>(null);
 	let error = $state('');
 
-	async function loadStats() {
-		const r = await fetch('/api/stats');
-		if (r.ok) stats = await r.json();
-		else error = 'Failed to load stats';
-	}
-
-	loadStats();
+	onMount(async () => {
+		try {
+			const r = await fetch('/api/stats');
+			if (r.ok) stats = await r.json();
+			else error = 'Failed to load stats';
+		} catch { error = 'Network error'; }
+	});
 </script>
 
 <svelte:head><title>Stats | MC Scanner</title></svelte:head>
