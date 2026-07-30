@@ -1,47 +1,29 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
 
-	let detail = $state<any>(null);
-	let loading = $state(true);
-	let fetchError = $state(false);
-	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
+	let { data }: { data: import('./$types.js').PageData } = $props();
+
+	let detail = $state(data.detail);
+
+	async function refresh() {
+		const r = await fetch('/api/servers/' + ip());
+		if (r.ok) detail = await r.json();
+	}
 
 	const ip = () => $page.params.ip;
 
-	onMount(async () => {
-		try {
-			const r = await fetch('/api/servers/' + ip());
-			if (r.ok) detail = await r.json();
-			else fetchError = true;
-		} catch {
-			fetchError = true;
-		}
-		loading = false;
-	});
+	import { page } from '$app/stores';
 
-	async function refresh() {
-		loading = true;
-		try {
-			const r = await fetch('/api/servers/' + ip());
-			if (r.ok) detail = await r.json();
-			else fetchError = true;
-		} catch {
-			fetchError = true;
-		}
-		loading = false;
-	}
-
-	const ipStore = () => $page.params.ip;
+	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
 	async function showHistoryPlayers(scanned_at: string) {
-		const r = await fetch(`/api/servers/${ipStore()}/history/${encodeURIComponent(scanned_at)}/players`);
+		const r = await fetch(`/api/servers/${ip()}/history/${encodeURIComponent(scanned_at)}/players`);
 		if (r.ok) historyPlayers = await r.json();
 		else historyPlayers = { scanned_at, players: [] };
 	}
 
 	async function copyIp() {
-		await navigator.clipboard.writeText(ipStore());
+		await navigator.clipboard.writeText(ip());
 	}
 
 	function fmtMotd(m: string | null): string {
@@ -53,14 +35,14 @@
 		await fetch('/api/rescan', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ ip: ipStore() })
+			body: JSON.stringify({ ip: ip() })
 		});
 		setTimeout(refresh, 3000);
 	}
 
 	async function del() {
 		if (!confirm('Delete this server?')) return;
-		await fetch('/api/servers/' + ipStore(), { method: 'DELETE' });
+		await fetch('/api/servers/' + ip(), { method: 'DELETE' });
 		window.location.href = '/';
 	}
 </script>
@@ -70,11 +52,7 @@
 <div class="container">
 	<a href="/" class="back-link">← Back to scan</a>
 
-	{#if loading}
-		<div class="not-found">
-			<p class="muted">Loading...</p>
-		</div>
-	{:else if detail}
+	{#if detail}
 		{@const s = detail.server}
 		{@const history = detail.history ?? []}
 		{@const players = detail.players ?? []}
