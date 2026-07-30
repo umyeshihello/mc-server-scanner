@@ -1,4 +1,5 @@
 mod db;
+mod raw_scanner;
 mod routes;
 mod scanner;
 

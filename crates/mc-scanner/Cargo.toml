@@ -18,3 +18,7 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 mc-proto = { path = "../mc-proto" }
 tower = "0.4"
+rand = "0.8"
+libc = "0.2"
+byteorder = "1"
+

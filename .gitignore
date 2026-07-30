@@ -1,2 +1,4 @@
 target/
-Cargo.lock
+sveltekit/node_modules/
+sveltekit/.svelte-kit/
+**/*.rs.bk
