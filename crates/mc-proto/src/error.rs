@@ -45,7 +45,7 @@ pub fn guess_protocol(version: &str) -> i32 {
     // Strip leading modifiers like "Paper ", "Velocity ", etc.
     let cleaned = version
         .split(' ')
-        .last()
+        .next_back()
         .unwrap_or(version)
         .split('-')
         .next()

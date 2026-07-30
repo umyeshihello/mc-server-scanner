@@ -58,7 +58,7 @@ pub fn write_string(buf: &mut Vec<u8>, s: &str) {
 /// Read a length-prefixed string.
 pub async fn read_string<R: AsyncRead + Unpin>(r: &mut R) -> Result<String> {
     let len = read_varint(r).await?;
-    if len < 0 || len > 65535 {
+    if !(0..=65535).contains(&len) {
         return Err(Error::Protocol(format!("invalid string length {len}")));
     }
     let bytes = read_bytes(r, len as usize).await?;
@@ -87,7 +87,7 @@ pub async fn recv_packet<R: AsyncRead + Unpin>(
     r: &mut R,
 ) -> Result<(u8, Vec<u8>)> {
     let packet_len = read_varint(r).await?;
-    if packet_len < 1 || packet_len > 2_000_000 {
+    if !(1..=2_000_000).contains(&packet_len) {
         return Err(Error::Protocol(format!(
             "invalid packet length {packet_len}"
         )));

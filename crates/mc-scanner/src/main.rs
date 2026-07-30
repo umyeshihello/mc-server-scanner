@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::{routing::{delete, get, post}, Router};
+use axum::{routing::{get, post}, Router};
 use clap::Parser;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::cors::CorsLayer;

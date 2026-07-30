@@ -52,31 +52,6 @@ pub struct ServerListResponse {
     pub total_pages: i64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct ServerDetailResponse {
-    pub server: Server,
-    pub history: Vec<ScanHistory>,
-    pub players: Vec<PlayerSample>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ScanStatusResponse {
-    pub is_running: bool,
-    pub scan_rate: u32,
-    pub servers_scanned: u64,
-    pub discovered: u64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CommandRequest {
-    pub command: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RefreshRequest {
-    pub ip: String,
-}
-
 // ── DB queries ──
 
 pub async fn list_servers(
@@ -101,7 +76,7 @@ pub async fn list_servers(
     let (where_clause, search_param) = if let Some(q) = search {
         let pattern = format!("%{q}%");
         (
-            format!("WHERE ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1"),
+            "WHERE ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1".to_string(),
             Some(pattern),
         )
     } else {

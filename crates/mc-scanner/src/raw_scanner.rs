@@ -18,7 +18,6 @@ pub struct RawScanConfig {
     pub end_ip: u32,
     pub port: u16,
     pub rate: u32,
-    pub iface: String,
     pub src_ip: u32,
 }
 
@@ -72,10 +71,10 @@ fn ipv4_checksum(buf: &[u8]) -> u16 {
 fn tcp_checksum(src: u32, dst: u32, tcp: &[u8]) -> u16 {
     let mut sum = 0u32;
     let len = tcp.len() as u32;
-    sum = sum.wrapping_add((src >> 16) as u32);
-    sum = sum.wrapping_add((src & 0xFFFF) as u32);
-    sum = sum.wrapping_add((dst >> 16) as u32);
-    sum = sum.wrapping_add((dst & 0xFFFF) as u32);
+    sum = sum.wrapping_add(src >> 16);
+    sum = sum.wrapping_add(src & 0xFFFF);
+    sum = sum.wrapping_add(dst >> 16);
+    sum = sum.wrapping_add(dst & 0xFFFF);
     sum = sum.wrapping_add(6);
     sum = sum.wrapping_add(len);
     for w in tcp.chunks(2) {
@@ -135,7 +134,7 @@ pub async fn run_raw_scanner(
 
     // TX: raw IP socket, IP_HDRINCL lets us provide our own IP header.
     let tx_sock = unsafe {
-        let fd = libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_RAW as i32);
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_RAW);
         if fd < 0 { warn!("TX socket failed — need CAP_NET_RAW"); return; }
         let val: libc::c_int = 1;
         libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_HDRINCL,
@@ -225,7 +224,6 @@ pub async fn run_raw_scanner(
     unsafe { libc::close(tx_sock); libc::close(rx_sock); }
 }
 
-fn ip_to_be(v: u32) -> u32 { v.to_be() }
 
 fn drain_rx(
     rx_sock: i32,
@@ -262,13 +260,13 @@ fn ip_to_str(v: u32) -> String {
     format!("{}.{}.{}.{}", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
 }
 
-fn ip_to_u32(a: u8, b: u8, c: u8, d: u8) -> u32 {
-    ((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | (d as u32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ip_to_u32(a: u8, b: u8, c: u8, d: u8) -> u32 {
+        ((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | (d as u32)
+    }
 
     #[test]
     fn test_permutor() {

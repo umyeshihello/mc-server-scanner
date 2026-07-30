@@ -23,7 +23,7 @@ pub async fn query_server(addr: &SocketAddr, protocol: i32) -> Result<StatusResp
     let mut hs = Vec::new();
     crate::codec::write_varint(&mut hs, protocol);
     crate::codec::write_string(&mut hs, &addr.ip().to_string());
-    hs.extend_from_slice(&(addr.port() as u16).to_be_bytes());
+    hs.extend_from_slice(&addr.port().to_be_bytes());
     crate::codec::write_varint(&mut hs, 1);
     crate::codec::send_packet(&mut w, 0x00, &hs).await?;
 
@@ -70,8 +70,8 @@ fn read_status_string(data: &[u8]) -> Result<String> {
         )));
     }
     let bytes = &cursor[..len as usize];
-    Ok(String::from_utf8(bytes.to_vec())
-        .map_err(|_| Error::Protocol("invalid UTF-8 in status response".into()))?)
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| Error::Protocol("invalid UTF-8 in status response".into()))
 }
 
 #[cfg(test)]

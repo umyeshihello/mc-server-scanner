@@ -7,7 +7,6 @@ use tracing::{info, warn};
 
 use mc_proto::probe::query_server;
 
-use crate::db;
 use crate::raw_scanner::{self, RawScanConfig};
 
 /// Shared scanner state accessible from HTTP routes.
@@ -71,11 +70,10 @@ fn detect_iface() -> (String, u32) {
                 if let Some(ip_str) = trimmed.strip_prefix("|-- ") {
                     if let Ok(ip) = ip_str.parse::<std::net::Ipv4Addr>() {
                         // Check next line for /32 host LOCAL
-                        if i + 1 < lines.len() && lines[i + 1].trim().contains("host LOCAL") {
-                            if !ip.is_loopback() && !ip.is_private() && ip.octets() != [0, 0, 0, 0] {
+                        if i + 1 < lines.len() && lines[i + 1].trim().contains("host LOCAL")
+                            && !ip.is_loopback() && !ip.is_private() && ip.octets() != [0, 0, 0, 0] {
                                 return (detect_iface_name(), u32::from_be_bytes(ip.octets()));
                             }
-                        }
                     }
                 }
             }

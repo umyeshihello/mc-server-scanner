@@ -1,14 +1,12 @@
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::IntoResponse,
     Json,
 };
 use serde::Deserialize;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::db;
 use crate::scanner::{self, ScannerState, ScanRange, ip_to_u32};
@@ -34,10 +32,6 @@ pub struct CommandBody {
 #[derive(Deserialize)]
 pub struct RescanBody {
     pub ip: String,
-}
-
-fn json_ok() -> impl IntoResponse {
-    Json(serde_json::json!({"ok": true}))
 }
 
 fn json_error(msg: &str) -> (StatusCode, Json<serde_json::Value>) {
