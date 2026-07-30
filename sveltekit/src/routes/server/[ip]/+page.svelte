@@ -1,20 +1,22 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/stores';
 
-	let { data }: { data: import('./$types.js').PageData } = $props();
+	let detail = $state<any>(null);
+	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
-	let detail = $state(data.detail);
+	const ip = () => $page.params.ip;
+
+	onMount(async () => {
+		const r = await fetch('/api/servers/' + ip());
+		if (r.ok) detail = await r.json();
+	});
 
 	async function refresh() {
 		const r = await fetch('/api/servers/' + ip());
 		if (r.ok) detail = await r.json();
 	}
 
-	const ip = () => $page.params.ip;
-
-	import { page } from '$app/stores';
-
-	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
 	async function showHistoryPlayers(scanned_at: string) {
 		const r = await fetch(`/api/servers/${ip()}/history/${encodeURIComponent(scanned_at)}/players`);
