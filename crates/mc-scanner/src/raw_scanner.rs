@@ -187,24 +187,44 @@ pub async fn run_raw_scanner(
 
         if batch_buf.is_empty() { continue; }
 
-        // Send via AF_INET raw socket — extract dst IP from the crafted packet
-        for pkt in &batch_buf {
-            if stop_flag.load(Ordering::SeqCst) { break; }
-            let dst_ip = ((pkt[16] as u32) << 24) | ((pkt[17] as u32) << 16) |
-                         ((pkt[18] as u32) << 8) | (pkt[19] as u32);
-            let dst_addr = libc::sockaddr_in {
-                sin_family: libc::AF_INET as u16,
-                sin_port: 0,
-                sin_addr: libc::in_addr { s_addr: dst_ip.to_be() },
-                sin_zero: [0u8; 8],
-            };
-            unsafe {
-                libc::sendto(tx_sock, pkt.as_ptr() as *const libc::c_void, PACKET_SIZE, 0,
-                    &dst_addr as *const _ as *const libc::sockaddr,
-                    std::mem::size_of::<libc::sockaddr_in>() as u32);
+        // ── Send entire batch in ONE sendmmsg syscall ──
+        let sent = {
+            let n = batch_buf.len();
+            let mut addrs = Vec::<libc::sockaddr_in>::with_capacity(n);
+            let mut iovs = Vec::<libc::iovec>::with_capacity(n);
+            for pkt in &batch_buf {
+                if stop_flag.load(Ordering::SeqCst) { break; }
+                let dst_ip = ((pkt[16] as u32) << 24) | ((pkt[17] as u32) << 16) |
+                             ((pkt[18] as u32) << 8) | (pkt[19] as u32);
+                addrs.push(libc::sockaddr_in {
+                    sin_family: libc::AF_INET as u16, sin_port: 0,
+                    sin_addr: libc::in_addr { s_addr: dst_ip.to_be() },
+                    sin_zero: [0u8; 8],
+                });
+                iovs.push(libc::iovec {
+                    iov_base: pkt.as_ptr() as *mut libc::c_void,
+                    iov_len: PACKET_SIZE,
+                });
             }
-        }
-        total_sent += batch_buf.len() as u64;
+            let mut msgvec: Vec<libc::mmsghdr> = (0..iovs.len()).map(|i| {
+                libc::mmsghdr {
+                    msg_hdr: libc::msghdr {
+                        msg_name: &mut addrs[i] as *mut _ as *mut libc::c_void,
+                        msg_namelen: std::mem::size_of::<libc::sockaddr_in>() as u32,
+                        msg_iov: &iovs[i] as *const _ as *mut libc::iovec,
+                        msg_iovlen: 1,
+                        msg_control: std::ptr::null_mut(),
+                        msg_controllen: 0,
+                        msg_flags: 0,
+                    },
+                    msg_len: 0,
+                }
+            }).collect();
+            if msgvec.is_empty() { 0 } else {
+                unsafe { libc::sendmmsg(tx_sock, msgvec.as_mut_ptr(), msgvec.len() as u32, 0) }
+            }
+        };
+        if sent > 0 { total_sent += sent as u64; }
 
         drain_rx(rx_sock, &mut found_set, &mut total_found, &found_tx, config.port, &config.hosts_found);
 
