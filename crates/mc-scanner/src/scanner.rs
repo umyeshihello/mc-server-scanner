@@ -3,7 +3,6 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use mc_proto::probe::query_server;
@@ -52,7 +51,6 @@ pub fn u32_to_ip(val: u32) -> String {
 /// Shared channel between SYN scanner and probe workers.
 pub struct IpChannel {
     pub queue: Mutex<VecDeque<String>>,
-    pub notify: Notify,
 }
 
 /// Check if an IP is in a DoD block.
@@ -156,7 +154,6 @@ pub async fn run_scanner(
     // Channel for discovered IPs from SYN scanner → probe workers
     let ip_chan = Arc::new(IpChannel {
         queue: Mutex::new(VecDeque::new()),
-        notify: Notify::new(),
     });
 
     // ── Raw SYN scanner (producer) ──
