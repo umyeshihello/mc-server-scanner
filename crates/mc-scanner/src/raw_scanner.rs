@@ -252,6 +252,7 @@ pub async fn run_raw_scanner(
     let mut found_set = std::collections::HashSet::new();
     let mut total_sent = 0u64;
     let mut total_found = 0u64;
+    let mut prev_sent = 0u64;
     let mut last_report = Instant::now();
     let batch_size = (config.rate / 10).max(1000) as usize;
     let batch_ival = Duration::from_secs_f64(batch_size as f64 / config.rate as f64);
@@ -315,9 +316,13 @@ pub async fn run_raw_scanner(
         // Non-blocking drain — returns immediately if no data
         drain_rx_nonblock(rx_sock, &mut found_set, &mut total_found, &ip_chan, config.port, &config.hosts_found);
 
-        if last_report.elapsed() >= Duration::from_secs(3) {
-            info!("Scan: {total_sent} pkts sent, {total_found} hosts found");
+        let report_elapsed = last_report.elapsed();
+        if report_elapsed >= Duration::from_secs(3) {
+            let delta = total_sent - prev_sent;
+            let rate = delta as f64 / report_elapsed.as_secs_f64();
+            info!("Scan: {total_sent} pkts sent ({rate:.0}/s), {total_found} hosts found");
             last_report = Instant::now();
+            prev_sent = total_sent;
         }
 
         let elapsed = batch_start.elapsed();
