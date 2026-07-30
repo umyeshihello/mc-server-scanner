@@ -3,6 +3,7 @@
 	import { page } from '$app/stores';
 
 	let detail = $state<any>(null);
+	let loading = $state(true);
 	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
 	const ip = () => $page.params.ip;
@@ -10,6 +11,7 @@
 	onMount(async () => {
 		const r = await fetch('/api/servers/' + ip());
 		if (r.ok) detail = await r.json();
+		loading = false;
 	});
 
 	async function refresh() {
@@ -54,7 +56,11 @@
 <div class="container">
 	<a href="/" class="back-link">← Back to scan</a>
 
-	{#if detail}
+	{#if loading}
+		<div class="not-found">
+			<p class="muted">Loading...</p>
+		</div>
+	{:else if detail}
 		{@const s = detail.server}
 		{@const history = detail.history ?? []}
 		{@const players = detail.players ?? []}
