@@ -179,3 +179,59 @@ pub async fn get_scan_players(
     .fetch_all(pool)
     .await
 }
+
+/// Search players by name or UUID (prefix/ILIKE match). Returns distinct player_name + uuid + last_seen + server_count.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PlayerSearchResult {
+    pub player_name: String,
+    pub player_uuid: String,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+    pub server_count: i64,
+}
+
+pub async fn search_players(
+    pool: &PgPool,
+    q: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<PlayerSearchResult>, sqlx::Error> {
+    sqlx::query_as::<_, PlayerSearchResult>(
+        "SELECT ps.player_name, ps.player_uuid, MAX(ps.scanned_at) AS last_seen, COUNT(DISTINCT ps.server_id) AS server_count \
+         FROM player_samples ps \
+         WHERE ps.player_name ILIKE $1 OR ps.player_uuid ILIKE $1 \
+         GROUP BY ps.player_name, ps.player_uuid \
+         ORDER BY last_seen DESC \
+         LIMIT $2 OFFSET $3"
+    )
+    .bind(format!("%{}%", q))
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+/// Get all distinct servers a player has been seen on.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PlayerServer {
+    pub server_id: i64,
+    pub ip: String,
+    pub port: i32,
+    pub version_name: Option<String>,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn get_player_servers(
+    pool: &PgPool,
+    uuid: &str,
+) -> Result<Vec<PlayerServer>, sqlx::Error> {
+    sqlx::query_as::<_, PlayerServer>(
+        "SELECT DISTINCT ON (s.id) s.id AS server_id, host(s.ip) AS ip, s.port, s.version_name, s.last_seen \
+         FROM player_samples ps \
+         JOIN servers s ON s.id = ps.server_id \
+         WHERE ps.player_uuid = $1 \
+         ORDER BY s.id, ps.scanned_at DESC"
+    )
+    .bind(uuid)
+    .fetch_all(pool)
+    .await
+}

@@ -112,7 +112,7 @@
 				<div class="section-label">Online Players ({players.length} sample{players.length !== 1 ? 's' : ''})</div>
 				<div class="players-grid">
 					{#each players as p}
-						<a href="https://namemc.com/profile/{p.player_uuid}" target="_blank" class="player-badge">
+						<a href="/player/{p.player_uuid}" class="player-badge">
 							<img src="https://api.mineatar.io/face/{p.player_uuid}" alt="" class="player-avatar" />
 							{p.player_name}
 						</a>
@@ -159,7 +159,7 @@
 				</div>
 				<div class="players-grid">
 					{#each historyPlayers.players as p}
-						<a href="https://namemc.com/profile/{p.player_uuid}" target="_blank" class="player-badge">
+						<a href="/player/{p.player_uuid}" class="player-badge">
 							<img src="https://api.mineatar.io/face/{p.player_uuid}" alt="" class="player-avatar" />
 							{p.player_name}
 						</a>

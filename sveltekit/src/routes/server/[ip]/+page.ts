@@ -1,6 +1,9 @@
 import type { PageLoad } from './$types.js';
+import { browser } from '$app/environment';
 
-const API = 'http://host:8001';
+// Server-side: fetch via internal nginx (no SSL/auth, Docker bridge network).
+// Client-side: fetch through the browser's nginx proxy (relative URL).
+const API = browser ? '' : 'http://host:8001';
 
 export const load: PageLoad = async ({ fetch, params }) => {
 	const ip = params.ip;

@@ -104,6 +104,8 @@ async fn main() {
         .route("/api/servers/:ip", get(routes::get_server).delete(routes::delete_server))
         .route("/api/servers/:ip/history/:history_id/players", get(routes::get_history_players))
         .route("/api/rescan", post(routes::rescan_server))
+        .route("/api/players", get(routes::search_players_endpoint))
+        .route("/api/players/:uuid", get(routes::get_player))
         .route("/api/stats", get(routes::get_stats))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())

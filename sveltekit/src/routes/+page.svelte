@@ -170,6 +170,7 @@
 		<button class="btn-blue" onclick={handleSearch}>Search</button>
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
 		<a href="/stats" class="btn-blue thin">📊 Stats</a>
+		<a href="/players" class="btn-blue thin">🎮 Players</a>
 	</div>
 
 	<!-- Server Table -->

@@ -203,6 +203,54 @@ pub async fn get_history_players(
     Ok(Json(serde_json::json!({"players": players, "scanned_at": scanned_at})))
 }
 
+/// Search players by name or UUID.
+pub async fn search_players_endpoint(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let q = params.q.as_deref().unwrap_or("");
+    if q.is_empty() {
+        return Ok(Json(serde_json::json!({"players": []})));
+    }
+    match db::search_players(&state.pool, q, 50, 0).await {
+        Ok(players) => Ok(Json(serde_json::json!({"players": players}))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            Err(json_internal("database error"))
+        }
+    }
+}
+
+/// Get player info + all servers they've been seen on.
+pub async fn get_player(
+    State(state): State<Arc<AppState>>,
+    Path(uuid): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let player_info: Result<Option<(String, String)>, _> = sqlx::query_as(
+        "SELECT player_name, player_uuid FROM player_samples WHERE player_uuid = $1 LIMIT 1"
+    )
+    .bind(&uuid)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let (player_name, player_uuid) = match player_info {
+        Ok(Some((name, uid))) => (name, uid),
+        Ok(None) => return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "player not found"})))),
+        Err(e) => {
+            warn!("DB error: {e}");
+            return Err(json_internal("database error"));
+        }
+    };
+
+    let servers = db::get_player_servers(&state.pool, &player_uuid).await.unwrap_or_default();
+
+    Ok(Json(serde_json::json!({
+        "player_name": player_name,
+        "player_uuid": player_uuid,
+        "servers": servers,
+    })))
+}
+
 pub async fn get_stats(
     State(state): State<Arc<AppState>>,
 ) -> Json<serde_json::Value> {
