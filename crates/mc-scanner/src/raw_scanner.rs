@@ -6,6 +6,8 @@ use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
+use crate::scanner::is_dod_block;
+
 const BATCH_SIZE: usize = 65536;
 const TX_BUF_SIZE: usize = 65536;
 
@@ -170,6 +172,7 @@ pub async fn run_raw_scanner(
         for _ in 0..BATCH_SIZE {
             match permutor.next() {
                 Some(ip) => {
+                    if is_dod_block(ip) { continue; }
                     let pkt = build_syn(config.src_ip, ip, sport, config.port, seq);
                     batch_buf.push(pkt);
                     seq = seq.wrapping_add(1);
