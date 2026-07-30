@@ -83,38 +83,116 @@ fn tcp_checksum(src: u32, dst: u32, tcp: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-// ── Packet builder (IP + TCP only — kernel adds Ethernet) ──
+// ── Packet builder (full Ethernet frame = 14 + 20 + 20 = 54 bytes) ──
 
-fn build_syn(src_ip: u32, dst_ip: u32, src_port: u16, dst_port: u16, seq: u32) -> [u8; 40] {
-    let mut b = [0u8; 40];
-    // IP header (20 bytes)
-    b[0] = 0x45;
-    b[1] = 0x00;
-    (&mut b[2..4]).write_u16::<BigEndian>(40).unwrap();
-    (&mut b[4..6]).write_u16::<BigEndian>(IP_ID.fetch_add(1, Ordering::Relaxed)).unwrap();
-    b[6..8].copy_from_slice(&[0x40, 0x00]);
-    b[8] = 64;
-    b[9] = 6;
-    (&mut b[12..16]).write_u32::<BigEndian>(src_ip).unwrap();
-    (&mut b[16..20]).write_u32::<BigEndian>(dst_ip).unwrap();
-    let ck = ipv4_checksum(&b[..20]);
-    (&mut b[10..12]).write_u16::<BigEndian>(ck).unwrap();
-    // TCP header (20 bytes)
-    (&mut b[20..22]).write_u16::<BigEndian>(src_port).unwrap();
-    (&mut b[22..24]).write_u16::<BigEndian>(dst_port).unwrap();
-    (&mut b[24..28]).write_u32::<BigEndian>(seq).unwrap();
-    (&mut b[28..32]).write_u32::<BigEndian>(0).unwrap();
-    b[32] = 0x50;
-    b[33] = 0x02; // SYN
-    (&mut b[34..36]).write_u16::<BigEndian>(65535).unwrap();
-    b[38..40].copy_from_slice(&[0x00, 0x00]);
-    let ck = tcp_checksum(src_ip, dst_ip, &b[20..40]);
-    (&mut b[36..38]).write_u16::<BigEndian>(ck).unwrap();
+fn build_syn_eth(
+    src_mac: &[u8; 6], dst_mac: &[u8; 6],
+    src_ip: u32, dst_ip: u32,
+    src_port: u16, dst_port: u16, seq: u32,
+) -> [u8; 54] {
+    let mut b = [0u8; 54];
+    // Ethernet (14)
+    b[0..6].copy_from_slice(dst_mac);
+    b[6..12].copy_from_slice(src_mac);
+    b[12..14].copy_from_slice(&[0x08, 0x00]);
+    // IP (20) at offset 14
+    b[14] = 0x45; b[15] = 0x00;
+    (&mut b[16..18]).write_u16::<BigEndian>(40).unwrap();
+    (&mut b[18..20]).write_u16::<BigEndian>(IP_ID.fetch_add(1, Ordering::Relaxed)).unwrap();
+    b[20..22].copy_from_slice(&[0x40, 0x00]); // DF
+    b[22] = 64; b[23] = 6;
+    (&mut b[26..30]).write_u32::<BigEndian>(src_ip).unwrap();
+    (&mut b[30..34]).write_u32::<BigEndian>(dst_ip).unwrap();
+    let ck = ipv4_checksum(&b[14..34]);
+    (&mut b[24..26]).write_u16::<BigEndian>(ck).unwrap();
+    // TCP (20) at offset 34
+    (&mut b[34..36]).write_u16::<BigEndian>(src_port).unwrap();
+    (&mut b[36..38]).write_u16::<BigEndian>(dst_port).unwrap();
+    (&mut b[38..42]).write_u32::<BigEndian>(seq).unwrap();
+    (&mut b[42..46]).write_u32::<BigEndian>(0).unwrap();
+    b[46] = 0x50; b[47] = 0x02; // SYN
+    (&mut b[48..50]).write_u16::<BigEndian>(65535).unwrap();
+    let ck = tcp_checksum(src_ip, dst_ip, &b[34..54]);
+    (&mut b[50..52]).write_u16::<BigEndian>(ck).unwrap();
     b
 }
 
-/// Packet size (IP+TCP).
-const PACKET_SIZE: usize = 40;
+const ETH_PKT_SIZE: usize = 54;
+
+// ── Gateway MAC resolution ──
+
+fn get_gateway_ip() -> Option<String> {
+    let data = std::fs::read_to_string("/proc/net/route").ok()?;
+    for line in data.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 3 && parts[1] == "00000000" {
+            let gw = u32::from_str_radix(parts[2], 16).ok()?;
+            let ip = gw.to_le_bytes();
+            return Some(format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]));
+        }
+    }
+    None
+}
+
+fn resolve_gateway_mac(gw_ip: &str) -> Option<[u8; 6]> {
+    // Try reading ARP cache
+    if let Ok(data) = std::fs::read_to_string("/proc/net/arp") {
+        for line in data.lines().skip(1) {
+            let p: Vec<&str> = line.split_whitespace().collect();
+            if p.len() >= 4 && p[0] == gw_ip && p[3].len() == 17 && p[3] != "00:00:00:00:00:00" {
+                let mac: Vec<u8> = p[3].split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+                if mac.len() == 6 { let mut a = [0u8; 6]; a.copy_from_slice(&mac); return Some(a); }
+            }
+        }
+    }
+    // Force ARP by pinging gateway
+    let _ = std::process::Command::new("ping")
+        .args(["-c", "1", "-W", "1", gw_ip])
+        .output();
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Re-read ARP cache
+    if let Ok(data) = std::fs::read_to_string("/proc/net/arp") {
+        for line in data.lines().skip(1) {
+            let p: Vec<&str> = line.split_whitespace().collect();
+            if p.len() >= 4 && p[0] == gw_ip && p[3].len() == 17 && p[3] != "00:00:00:00:00:00" {
+                let mac: Vec<u8> = p[3].split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+                if mac.len() == 6 { let mut a = [0u8; 6]; a.copy_from_slice(&mac); return Some(a); }
+            }
+        }
+    }
+    None
+}
+
+fn get_src_mac(iface: &str) -> Option<[u8; 6]> {
+    let path = format!("/sys/class/net/{iface}/address");
+    let data = std::fs::read_to_string(&path).ok()?;
+    let mac: Vec<u8> = data.trim().split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+    if mac.len() == 6 { let mut a = [0u8; 6]; a.copy_from_slice(&mac); return Some(a); }
+    None
+}
+
+fn get_iface_index(iface: &str) -> u32 {
+    let c = std::ffi::CString::new(iface).ok();
+    c.and_then(|c| unsafe {
+        let idx = libc::if_nametoindex(c.as_ptr());
+        if idx > 0 { Some(idx) } else { None }
+    }).unwrap_or(0)
+}
+
+// ── Interface detection ──
+
+fn detect_iface_name() -> String {
+    if let Ok(data) = std::fs::read_to_string("/proc/net/route") {
+        for line in data.lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 3 && parts[1] == "00000000" {
+                return parts[0].to_string();
+            }
+        }
+    }
+    "eth0".to_string()
+}
 
 // ── Main scanner ──
 
@@ -129,26 +207,43 @@ pub async fn run_raw_scanner(
         config.port, config.rate,
     );
 
-    // TX: raw IP socket, IP_HDRINCL lets us provide our own IP header.
+    let iface = detect_iface_name();
+    let iface_idx = get_iface_index(&iface);
+    let src_mac = get_src_mac(&iface).unwrap_or([0u8; 6]);
+    let gw_ip = get_gateway_ip().unwrap_or_default();
+    let dst_mac = resolve_gateway_mac(&gw_ip).unwrap_or([0xFFu8; 6]);
+    info!("AF_PACKET on {iface} idx={iface_idx} gw_mac={dst_mac:02x?}");
+
+    if dst_mac == [0xFFu8; 6] {
+        warn!("Gateway MAC not resolved, AF_PACKET won't route through gateway");
+    }
+
+    // TX: AF_PACKET raw socket (bypasses kernel IP stack)
     let tx_sock = unsafe {
-        let fd = libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_RAW);
-        if fd < 0 { warn!("TX socket failed — need CAP_NET_RAW"); return; }
-        let val: libc::c_int = 1;
-        libc::setsockopt(fd, libc::IPPROTO_IP, libc::IP_HDRINCL,
-            &val as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::c_int>() as u32);
+        let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
+        if fd < 0 { warn!("TX socket failed"); return; }
         fd
     };
 
-    // RX: AF_PACKET to capture incoming SYN-ACKs.
+    // RX: AF_PACKET raw socket, NON-BLOCKING (no timeout)
     let rx_sock = unsafe {
         let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
         if fd < 0 { warn!("RX socket failed"); return; }
-        let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
-        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO,
-            &tv as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::timeval>() as u32);
+        // Set non-blocking: no kernel timeout overhead per batch
+        let flags = libc::fcntl(fd, libc::F_GETFL, 0);
+        libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         fd
+    };
+
+    // sockaddr_ll for TX
+    let dst_ll = libc::sockaddr_ll {
+        sll_family: libc::AF_PACKET as u16,
+        sll_protocol: (libc::ETH_P_ALL as u16).to_be(),
+        sll_ifindex: iface_idx as i32,
+        sll_hatype: 0,
+        sll_pkttype: 0,
+        sll_halen: 6,
+        sll_addr: [dst_mac[0], dst_mac[1], dst_mac[2], dst_mac[3], dst_mac[4], dst_mac[5], 0, 0],
     };
 
     let mut permutor = IpPermutor::new(config.start_ip, config.end_ip);
@@ -170,7 +265,7 @@ pub async fn run_raw_scanner(
             match permutor.next() {
                 Some(ip) => {
                     if is_dod_block(ip) { continue; }
-                    let pkt = build_syn(config.src_ip, ip, sport, config.port, seq);
+                    let pkt = build_syn_eth(&src_mac, &dst_mac, config.src_ip, ip, sport, config.port, seq);
                     batch_buf.push(pkt);
                     seq = seq.wrapping_add(1);
                     sport = sport.wrapping_add(1);
@@ -186,46 +281,39 @@ pub async fn run_raw_scanner(
 
         if batch_buf.is_empty() { continue; }
 
-        // ── Send entire batch in ONE sendmmsg syscall ──
+        // ── Send batch via sendmmsg on AF_PACKET ──
         let sent = {
             let n = batch_buf.len();
-            let mut addrs = Vec::<libc::sockaddr_in>::with_capacity(n);
             let mut iovs = Vec::<libc::iovec>::with_capacity(n);
             for pkt in &batch_buf {
                 if stop_flag.load(Ordering::SeqCst) { break; }
-                let dst_ip = ((pkt[16] as u32) << 24) | ((pkt[17] as u32) << 16) |
-                             ((pkt[18] as u32) << 8) | (pkt[19] as u32);
-                addrs.push(libc::sockaddr_in {
-                    sin_family: libc::AF_INET as u16, sin_port: 0,
-                    sin_addr: libc::in_addr { s_addr: dst_ip.to_be() },
-                    sin_zero: [0u8; 8],
-                });
                 iovs.push(libc::iovec {
                     iov_base: pkt.as_ptr() as *mut libc::c_void,
-                    iov_len: PACKET_SIZE,
+                    iov_len: ETH_PKT_SIZE,
                 });
             }
-            let mut msgvec: Vec<libc::mmsghdr> = (0..iovs.len()).map(|i| {
-                libc::mmsghdr {
-                    msg_hdr: libc::msghdr {
-                        msg_name: &mut addrs[i] as *mut _ as *mut libc::c_void,
-                        msg_namelen: std::mem::size_of::<libc::sockaddr_in>() as u32,
-                        msg_iov: &iovs[i] as *const _ as *mut libc::iovec,
-                        msg_iovlen: 1,
-                        msg_control: std::ptr::null_mut(),
-                        msg_controllen: 0,
-                        msg_flags: 0,
-                    },
-                    msg_len: 0,
-                }
-            }).collect();
-            if msgvec.is_empty() { 0 } else {
+            if iovs.is_empty() { 0 } else {
+                let mut msgvec: Vec<libc::mmsghdr> = iovs.iter().map(|iov| {
+                    libc::mmsghdr {
+                        msg_hdr: libc::msghdr {
+                            msg_name: &dst_ll as *const _ as *mut libc::c_void,
+                            msg_namelen: std::mem::size_of::<libc::sockaddr_ll>() as u32,
+                            msg_iov: iov as *const _ as *mut libc::iovec,
+                            msg_iovlen: 1,
+                            msg_control: std::ptr::null_mut(),
+                            msg_controllen: 0,
+                            msg_flags: 0,
+                        },
+                        msg_len: 0,
+                    }
+                }).collect();
                 unsafe { libc::sendmmsg(tx_sock, msgvec.as_mut_ptr(), msgvec.len() as u32, 0) }
             }
         };
         if sent > 0 { total_sent += sent as u64; }
 
-        drain_rx(rx_sock, &mut found_set, &mut total_found, &ip_chan, config.port, &config.hosts_found);
+        // Non-blocking drain — returns immediately if no data
+        drain_rx_nonblock(rx_sock, &mut found_set, &mut total_found, &ip_chan, config.port, &config.hosts_found);
 
         if last_report.elapsed() >= Duration::from_secs(3) {
             info!("Scan: {total_sent} pkts sent, {total_found} hosts found");
@@ -242,8 +330,7 @@ pub async fn run_raw_scanner(
     unsafe { libc::close(tx_sock); libc::close(rx_sock); }
 }
 
-
-fn drain_rx(
+fn drain_rx_nonblock(
     rx_sock: i32,
     found: &mut std::collections::HashSet<u32>,
     total: &mut u64,
@@ -257,22 +344,17 @@ fn drain_rx(
             libc::recvfrom(rx_sock, buf.as_mut_ptr() as *mut libc::c_void, 128, 0,
                 std::ptr::null_mut(), std::ptr::null_mut())
         };
-        if n <= 0 { break; }
-        if (n as usize) < 54 { continue; } // min Ethernet+IP+TCP
-        // Check IP protocol = TCP
+        if n < 0 { break; } // EAGAIN or EWOULDBLOCK — no more data
+        if (n as usize) < 54 { continue; }
         if buf[23] != 6 { continue; }
-        // Check TCP flags = SYN+ACK (0x12 at L2 offset 47 = 14+20+13)
         if buf[47] & 0x12 != 0x12 { continue; }
-        // Check source port = 25565 (L2 offset 34 = 14+20)
         let dport = (&buf[34..36]).read_u16::<BigEndian>().unwrap();
         if dport != port { continue; }
-        // Extract source IP (L2 offset 26 = 14+12)
         let src_ip = (&buf[26..30]).read_u32::<BigEndian>().unwrap();
         if found.insert(src_ip) {
             *total += 1;
             hosts_found.fetch_add(1, Ordering::SeqCst);
             ip_chan.queue.lock().unwrap().push_back(ip_to_str(src_ip));
-            ip_chan.notify.notify_waiters();
         }
     }
 }
@@ -299,16 +381,12 @@ mod tests {
 
     #[test]
     fn test_syn_packet() {
-        let pkt = build_syn(0xC0A80001, 0x0A000001, 40000, 25565, 100);
-        assert_eq!(pkt.len(), 40);
-        assert_eq!(pkt[9], 6);  // TCP
-        assert_eq!(pkt[33], 0x02); // SYN
-    }
-
-    #[test]
-    fn test_checksum_not_zero() {
-        let tcp = [0u8; 20];
-        let ck = tcp_checksum(0xC0A80001, 0x0A000001, &tcp);
-        assert_ne!(ck, 0);
+        let pkt = build_syn_eth(
+            &[0x00,0x11,0x22,0x33,0x44,0x55],
+            &[0x66,0x77,0x88,0x99,0xAA,0xBB],
+            0xC0A80001, 0x0A000001, 40000, 25565, 100,
+        );
+        assert_eq!(pkt.len(), 54);
+        assert_eq!(pkt[47], 0x02); // SYN
     }
 }

@@ -13,7 +13,7 @@ RUN cargo build --release --bin mc-scanner && \
     cp target/release/mc-scanner /mc-scanner
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y ca-certificates libssl3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y ca-certificates libssl3 iputils-ping && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /mc-scanner /usr/local/bin/mc-scanner
 EXPOSE 9123
 ENTRYPOINT ["mc-scanner"]
