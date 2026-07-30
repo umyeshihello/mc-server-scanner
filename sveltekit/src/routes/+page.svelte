@@ -1,16 +1,25 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 
 	let { data }: { data: import('./$types.js').PageData } = $props();
 
-	let search = $state(data.search ?? '');
-	let servers = $state(data.servers);
-	let total = $state(data.total);
-	let page = $state(data.page);
-	let total_pages = $state(data.total_pages);
-	let sort = $state(data.sort);
-	let dir = $state(data.dir);
+	// Read current state from URL params (reactive via $page)
+	let currentPage = $derived(Number($page.url.searchParams.get('page') || '1'));
+	let currentSort = $derived($page.url.searchParams.get('sort') || 'last_seen');
+	let currentDir = $derived($page.url.searchParams.get('dir') || 'desc');
 
+	// Search input: local editable state, committed to URL on submit
+	let searchInput = $state($page.url.searchParams.get('q') || '');
+	$effect(() => { searchInput = $page.url.searchParams.get('q') || ''; });
+
+	// Data from load function
+	let servers = $derived(data.servers);
+	let total = $derived(data.total);
+	let totalPages = $derived(data.total_pages);
+
+	// Status (polled)
 	let is_running = $state(data.status.is_running);
 	let scan_rate = $state(data.status.scan_rate);
 	let servers_scanned = $state(data.status.servers_scanned);
@@ -18,34 +27,43 @@
 	let hosts_found = $state(data.status.hosts_found ?? 0);
 	let rate_input = $state(String(scan_rate));
 
-	async function loadPage(p: number) {
-		const params = new URLSearchParams();
-		params.set('page', String(p));
-		params.set('sort', sort);
-		params.set('dir', dir);
-		if (search) params.set('q', search);
-		const r = await fetch(`/api/servers?${params}`);
-		if (r.ok) {
-			const j = await r.json();
-			servers = j.servers;
-			total = j.total;
-			page = j.page;
-			total_pages = j.total_pages;
+	// Page-jump input
+	let jumpInput = $state('');
+
+	function urlWith(overrides: Record<string, string | number | null>): string {
+		const p = new URLSearchParams($page.url.searchParams);
+		for (const [k, v] of Object.entries(overrides)) {
+			if (v === null || v === '') p.delete(k);
+			else p.set(k, String(v));
 		}
+		return '?' + p.toString();
 	}
 
 	function sortBy(col: string) {
-		const newDir = sort === col && dir === 'desc' ? 'asc' : 'desc';
-		sort = col; dir = newDir;
-		loadPage(1);
+		const newDir = currentSort === col && currentDir === 'desc' ? 'asc' : 'desc';
+		goto(urlWith({ sort: col, dir: newDir, page: 1 }), { replaceState: true, keepFocus: true });
 	}
 
 	function sortArrow(col: string): string {
-		if (sort !== col) return '';
-		return dir === 'asc' ? ' ▲' : ' ▼';
+		if (currentSort !== col) return '';
+		return currentDir === 'asc' ? ' ▲' : ' ▼';
 	}
 
-	function handleSearch() { loadPage(1); }
+	function handleSearch() {
+		goto(urlWith({ q: searchInput || null, page: 1 }), { replaceState: true, keepFocus: true });
+	}
+
+	function goToPage(p: number) {
+		if (p < 1) p = 1;
+		if (p > totalPages) p = totalPages;
+		goto(urlWith({ page: p }), { replaceState: true, keepFocus: true });
+	}
+
+	function jumpToPage() {
+		const p = parseInt(jumpInput);
+		if (!isNaN(p)) goToPage(p);
+		jumpInput = '';
+	}
 
 	async function sendCommand(cmd: string) {
 		await fetch('/api/control', {
@@ -58,7 +76,6 @@
 	async function toggleScan() {
 		await sendCommand(is_running ? 'stop' : 'start');
 		is_running = !is_running;
-		// Re-fetch status after a moment
 		setTimeout(async () => {
 			const r = await fetch('/api/status');
 			if (r.ok) {
@@ -83,7 +100,7 @@
 
 	async function deleteServer(ip: string) {
 		await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
-		loadPage(page);
+		goToPage(currentPage);
 	}
 
 	async function rescanServer(ip: string) {
@@ -97,7 +114,7 @@
 	async function clearAll() {
 		if (!confirm('Delete ALL servers?')) return;
 		await fetch('/api/servers/clear', { method: 'POST' });
-		loadPage(1);
+		goToPage(1);
 	}
 
 	onMount(() => {
@@ -109,23 +126,12 @@
 					is_running = s.is_running;
 					servers_scanned = s.servers_scanned;
 					discovered = s.discovered;
+					hosts_found = s.hosts_found ?? 0;
 				}
 			} catch {}
 		}, 3000);
 		return () => clearInterval(iv);
 	});
-
-	function wlLabel(val: boolean | null): string {
-		if (val === true) return '⚠️ Whitelisted';
-		if (val === false) return '✅ Open';
-		return '❓ Unknown';
-	}
-
-	function wlColor(val: boolean | null): string {
-		if (val === true) return '#e74c3c';
-		if (val === false) return '#2ecc71';
-		return '#95a5a6';
-	}
 
 	function fmtMotd(m: string | null): string {
 		if (!m) return '-';
@@ -156,16 +162,16 @@
 				{is_running ? 'Scanning' : 'Idle'}
 			</span>
 			<span class="stat"><b>{scan_rate.toLocaleString()}</b> pkts/s</span>
-			<span class="stat" title="IPs with port 25565 open that received a Minecraft protocol probe"><b>{servers_scanned.toLocaleString()}</b> probed</span>
-			<span class="stat" title="IPs that responded to the Minecraft handshake (confirmed servers)"><b>{discovered.toLocaleString()}</b> found</span>
-			<span class="stat" title="IPs that sent back a SYN-ACK (port 25565 open)"><b>{hosts_found.toLocaleString()}</b> hits</span>
+			<span class="stat"><b>{servers_scanned.toLocaleString()}</b> probed</span>
+			<span class="stat"><b>{discovered.toLocaleString()}</b> found</span>
+			<span class="stat"><b>{hosts_found.toLocaleString()}</b> hits</span>
 			<span class="stat"><b>{total.toLocaleString()}</b> in DB</span>
 		</div>
 	</div>
 
 	<!-- Search & Actions -->
 	<div class="toolbar">
-		<input type="text" placeholder="Search IP, version, or MOTD..." bind:value={search}
+		<input type="text" placeholder="Search IP, version, or MOTD..." bind:value={searchInput}
 			onkeydown={e => e.key === 'Enter' && handleSearch()} />
 		<button class="btn-blue" onclick={handleSearch}>Search</button>
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
@@ -218,17 +224,22 @@
 	</div>
 
 	<!-- Pagination -->
-	{#if total_pages > 1}
+	{#if totalPages > 1}
 		<div class="pagination">
-			{#if page > 1}
-				<button class="page-link" onclick={() => loadPage(1)}>««</button>
-				<button class="page-link" onclick={() => loadPage(page - 1)}>«</button>
-			{/if}
-			<span class="page-info">Page {page} of {total_pages} ({total} servers)</span>
-			{#if page < total_pages}
-				<button class="page-link" onclick={() => loadPage(page + 1)}>»</button>
-				<button class="page-link" onclick={() => loadPage(total_pages)}>»»</button>
-			{/if}
+			<button class="page-link" onclick={() => goToPage(1)} disabled={currentPage <= 1}>««</button>
+			<button class="page-link" onclick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>«</button>
+
+			<span class="page-info">
+				Page
+				<input type="number" class="page-jump" bind:value={jumpInput}
+					onkeydown={e => e.key === 'Enter' && jumpToPage()}
+					placeholder="{currentPage}" min="1" max={totalPages} />
+				of {totalPages}
+				<span class="page-total">({total} servers)</span>
+			</span>
+
+			<button class="page-link" onclick={() => goToPage(currentPage + 1)} disabled={currentPage >= totalPages}>»</button>
+			<button class="page-link" onclick={() => goToPage(totalPages)} disabled={currentPage >= totalPages}>»»</button>
 		</div>
 	{/if}
 </div>
@@ -261,6 +272,7 @@
 	.btn-sm.btn-blue:hover { background:#388bfd; }
 	.btn-sm.btn-danger { background:#da3633; }
 	.btn-sm.btn-danger:hover { background:#f85149; }
+	.btn-sm:disabled { opacity:0.4; cursor:default; }
 
 	.btn-toggle { padding:6px 20px; border:none; border-radius:4px; cursor:pointer; font-weight:600; font-size:13px; color:#fff; }
 	.btn-stop { background:#da3633; }
@@ -281,7 +293,6 @@
 	.right { text-align:right; }
 	.small { font-size:12px; }
 	.muted { color:#8b949e; }
-	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
 	.empty { padding:40px; text-align:center; color:#8b949e; }
 	.server-link { display:flex; align-items:center; gap:6px; }
 	.server-icon { width:24px; height:24px; border-radius:3px; image-rendering:pixelated; flex-shrink:0; }
@@ -292,5 +303,13 @@
 	.pagination { display:flex; justify-content:center; gap:6px; margin-top:12px; flex-wrap:wrap; align-items:center; }
 	.page-link { padding:5px 10px; border:1px solid #30363d; border-radius:4px; color:#c9d1d9; font-size:13px; background:transparent; cursor:pointer; }
 	.page-link:hover { background:#21262d; }
-	.page-info { padding:5px 10px; color:#8b949e; font-size:13px; }
+	.page-link:disabled { opacity:0.3; cursor:default; }
+	.page-link:disabled:hover { background:transparent; }
+	.page-info { padding:5px 10px; color:#8b949e; font-size:13px; display:flex; align-items:center; gap:4px; }
+	.page-jump {
+		width:50px; padding:3px 6px; border:1px solid #30363d; border-radius:4px;
+		background:#0d1117; color:#c9d1d9; font-size:13px; text-align:center;
+	}
+	.page-jump:focus { border-color:#58a6ff; outline:none; }
+	.page-total { color:#8b949e; }
 </style>
