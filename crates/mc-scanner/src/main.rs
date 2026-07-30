@@ -36,7 +36,7 @@ struct Cli {
     run_once: bool,
 }
 
-#[tokio::main]
+#[tokio::main(worker_threads = 6)]
 async fn main() {
     tracing_subscriber::fmt::init();
 

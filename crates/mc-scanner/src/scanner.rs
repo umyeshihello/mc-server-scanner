@@ -167,8 +167,8 @@ pub async fn run_scanner(
         hosts_found: state.hosts_found.clone(),
     };
     let scan_chan = ip_chan.clone();
-    let scan_handle = tokio::spawn(async move {
-        raw_scanner::run_raw_scanner(syn_config, raw_state.stop_flag.clone(), scan_chan).await;
+    let scan_handle = tokio::task::spawn_blocking(move || {
+        raw_scanner::run_raw_scanner_blocking(syn_config, raw_state.stop_flag.clone(), scan_chan);
     });
 
     // ── Probe workers (consumers) ──

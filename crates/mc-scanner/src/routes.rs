@@ -27,6 +27,7 @@ pub struct ListParams {
 #[derive(Deserialize)]
 pub struct CommandBody {
     pub command: String,
+    pub rate: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +61,9 @@ pub async fn post_control(
         "start" => {
             if state.scanner_state.is_running.load(Ordering::SeqCst) {
                 return (StatusCode::CONFLICT, Json(serde_json::json!({"error": "already running"})));
+            }
+            if let Some(rate) = body.rate {
+                state.scanner_state.scan_rate.store(rate, Ordering::SeqCst);
             }
             let pool = state.pool.clone();
             let s = state.scanner_state.clone();

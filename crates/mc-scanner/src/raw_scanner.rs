@@ -83,34 +83,29 @@ fn tcp_checksum(src: u32, dst: u32, tcp: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-// ── Packet builder (full Ethernet frame = 14 + 20 + 20 = 54 bytes) ──
-
 fn build_syn_eth(
     src_mac: &[u8; 6], dst_mac: &[u8; 6],
     src_ip: u32, dst_ip: u32,
     src_port: u16, dst_port: u16, seq: u32,
 ) -> [u8; 54] {
     let mut b = [0u8; 54];
-    // Ethernet (14)
     b[0..6].copy_from_slice(dst_mac);
     b[6..12].copy_from_slice(src_mac);
     b[12..14].copy_from_slice(&[0x08, 0x00]);
-    // IP (20) at offset 14
     b[14] = 0x45; b[15] = 0x00;
     (&mut b[16..18]).write_u16::<BigEndian>(40).unwrap();
     (&mut b[18..20]).write_u16::<BigEndian>(IP_ID.fetch_add(1, Ordering::Relaxed)).unwrap();
-    b[20..22].copy_from_slice(&[0x40, 0x00]); // DF
+    b[20..22].copy_from_slice(&[0x40, 0x00]);
     b[22] = 64; b[23] = 6;
     (&mut b[26..30]).write_u32::<BigEndian>(src_ip).unwrap();
     (&mut b[30..34]).write_u32::<BigEndian>(dst_ip).unwrap();
     let ck = ipv4_checksum(&b[14..34]);
     (&mut b[24..26]).write_u16::<BigEndian>(ck).unwrap();
-    // TCP (20) at offset 34
     (&mut b[34..36]).write_u16::<BigEndian>(src_port).unwrap();
     (&mut b[36..38]).write_u16::<BigEndian>(dst_port).unwrap();
     (&mut b[38..42]).write_u32::<BigEndian>(seq).unwrap();
     (&mut b[42..46]).write_u32::<BigEndian>(0).unwrap();
-    b[46] = 0x50; b[47] = 0x02; // SYN
+    b[46] = 0x50; b[47] = 0x02;
     (&mut b[48..50]).write_u16::<BigEndian>(65535).unwrap();
     let ck = tcp_checksum(src_ip, dst_ip, &b[34..54]);
     (&mut b[50..52]).write_u16::<BigEndian>(ck).unwrap();
@@ -119,7 +114,7 @@ fn build_syn_eth(
 
 const ETH_PKT_SIZE: usize = 54;
 
-// ── Gateway MAC resolution ──
+// ── Gateway / MAC helpers ──
 
 fn get_gateway_ip() -> Option<String> {
     let data = std::fs::read_to_string("/proc/net/route").ok()?;
@@ -135,7 +130,6 @@ fn get_gateway_ip() -> Option<String> {
 }
 
 fn resolve_gateway_mac(gw_ip: &str) -> Option<[u8; 6]> {
-    // Try reading ARP cache
     if let Ok(data) = std::fs::read_to_string("/proc/net/arp") {
         for line in data.lines().skip(1) {
             let p: Vec<&str> = line.split_whitespace().collect();
@@ -145,13 +139,10 @@ fn resolve_gateway_mac(gw_ip: &str) -> Option<[u8; 6]> {
             }
         }
     }
-    // Force ARP by pinging gateway
     let _ = std::process::Command::new("ping")
         .args(["-c", "1", "-W", "1", gw_ip])
         .output();
     std::thread::sleep(Duration::from_millis(300));
-
-    // Re-read ARP cache
     if let Ok(data) = std::fs::read_to_string("/proc/net/arp") {
         for line in data.lines().skip(1) {
             let p: Vec<&str> = line.split_whitespace().collect();
@@ -180,8 +171,6 @@ fn get_iface_index(iface: &str) -> u32 {
     }).unwrap_or(0)
 }
 
-// ── Interface detection ──
-
 fn detect_iface_name() -> String {
     if let Ok(data) = std::fs::read_to_string("/proc/net/route") {
         for line in data.lines().skip(1) {
@@ -194,19 +183,17 @@ fn detect_iface_name() -> String {
     "eth0".to_string()
 }
 
-// ── Main scanner ──
+fn ip_to_str(v: u32) -> String {
+    format!("{}.{}.{}.{}", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+}
 
-pub async fn run_raw_scanner(
+// ── Main scanner (sync, runs on spawn_blocking thread) ──
+
+pub fn run_raw_scanner_blocking(
     config: RawScanConfig,
     stop_flag: Arc<AtomicBool>,
     ip_chan: Arc<IpChannel>,
 ) {
-    info!(
-        "Raw SYN scanner: {} -> {} port {}, rate={} pkt/s",
-        ip_to_str(config.start_ip), ip_to_str(config.end_ip),
-        config.port, config.rate,
-    );
-
     let iface = detect_iface_name();
     let iface_idx = get_iface_index(&iface);
     let src_mac = get_src_mac(&iface).unwrap_or([0u8; 6]);
@@ -218,31 +205,25 @@ pub async fn run_raw_scanner(
         warn!("Gateway MAC not resolved, AF_PACKET won't route through gateway");
     }
 
-    // TX: AF_PACKET raw socket (bypasses kernel IP stack)
     let tx_sock = unsafe {
         let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
         if fd < 0 { warn!("TX socket failed"); return; }
         fd
     };
 
-    // RX: AF_PACKET raw socket, NON-BLOCKING (no timeout)
     let rx_sock = unsafe {
         let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, (libc::ETH_P_ALL as u16).to_be() as i32);
         if fd < 0 { warn!("RX socket failed"); return; }
-        // Set non-blocking: no kernel timeout overhead per batch
         let flags = libc::fcntl(fd, libc::F_GETFL, 0);
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         fd
     };
 
-    // sockaddr_ll for TX
     let dst_ll = libc::sockaddr_ll {
         sll_family: libc::AF_PACKET as u16,
         sll_protocol: (libc::ETH_P_ALL as u16).to_be(),
         sll_ifindex: iface_idx as i32,
-        sll_hatype: 0,
-        sll_pkttype: 0,
-        sll_halen: 6,
+        sll_hatype: 0, sll_pkttype: 0, sll_halen: 6,
         sll_addr: [dst_mac[0], dst_mac[1], dst_mac[2], dst_mac[3], dst_mac[4], dst_mac[5], 0, 0],
     };
 
@@ -255,10 +236,11 @@ pub async fn run_raw_scanner(
     let mut prev_sent = 0u64;
     let mut last_report = Instant::now();
     let batch_size = (config.rate / 10).max(1000) as usize;
-    let batch_ival = Duration::from_secs_f64(batch_size as f64 / config.rate as f64);
+    let batch_ival_ns = (batch_size as f64 / config.rate as f64 * 1_000_000_000.0) as u64;
     let mut batch_buf = Vec::with_capacity(batch_size);
 
-    while !stop_flag.load(Ordering::SeqCst) {
+    loop {
+        if stop_flag.load(Ordering::SeqCst) { break; }
         let batch_start = Instant::now();
         batch_buf.clear();
 
@@ -266,8 +248,7 @@ pub async fn run_raw_scanner(
             match permutor.next() {
                 Some(ip) => {
                     if is_dod_block(ip) { continue; }
-                    let pkt = build_syn_eth(&src_mac, &dst_mac, config.src_ip, ip, sport, config.port, seq);
-                    batch_buf.push(pkt);
+                    batch_buf.push(build_syn_eth(&src_mac, &dst_mac, config.src_ip, ip, sport, config.port, seq));
                     seq = seq.wrapping_add(1);
                     sport = sport.wrapping_add(1);
                     if sport < 1024 { sport = 30000; }
@@ -282,40 +263,54 @@ pub async fn run_raw_scanner(
 
         if batch_buf.is_empty() { continue; }
 
-        // ── Send batch via sendmmsg on AF_PACKET ──
-        let sent = {
-            let n = batch_buf.len();
-            let mut iovs = Vec::<libc::iovec>::with_capacity(n);
-            for pkt in &batch_buf {
+        let batch_n = batch_buf.len();
+        // Build msghdr array once
+        let mut iovs = Vec::<libc::iovec>::with_capacity(batch_n);
+        for pkt in &batch_buf {
+            if stop_flag.load(Ordering::SeqCst) { break; }
+            iovs.push(libc::iovec { iov_base: pkt.as_ptr() as *mut libc::c_void, iov_len: ETH_PKT_SIZE });
+        }
+        if !iovs.is_empty() {
+            let mut msgvec: Vec<libc::mmsghdr> = iovs.iter().map(|iov| {
+                libc::mmsghdr {
+                    msg_hdr: libc::msghdr {
+                        msg_name: &dst_ll as *const _ as *mut libc::c_void,
+                        msg_namelen: std::mem::size_of::<libc::sockaddr_ll>() as u32,
+                        msg_iov: iov as *const _ as *mut libc::iovec,
+                        msg_iovlen: 1,
+                        msg_control: std::ptr::null_mut(),
+                        msg_controllen: 0,
+                        msg_flags: 0,
+                    },
+                    msg_len: 0,
+                }
+            }).collect();
+            // Sendmmsg may return fewer than requested if the TX ring is full.
+            // Retry until all are sent or stop is requested.
+            let mut remaining = msgvec.len();
+            while remaining > 0 {
                 if stop_flag.load(Ordering::SeqCst) { break; }
-                iovs.push(libc::iovec {
-                    iov_base: pkt.as_ptr() as *mut libc::c_void,
-                    iov_len: ETH_PKT_SIZE,
-                });
+                let start_idx = msgvec.len() - remaining;
+                let n = unsafe {
+                    libc::sendmmsg(tx_sock,
+                        msgvec.as_mut_ptr().add(start_idx),
+                        remaining as u32, 0)
+                };
+                if n <= 0 {
+                    if n == 0 { break; }
+                    // EAGAIN etc — small yield then retry
+                    std::thread::sleep(Duration::from_micros(100));
+                    continue;
+                }
+                total_sent += n as u64;
+                remaining -= n as usize;
             }
-            if iovs.is_empty() { 0 } else {
-                let mut msgvec: Vec<libc::mmsghdr> = iovs.iter().map(|iov| {
-                    libc::mmsghdr {
-                        msg_hdr: libc::msghdr {
-                            msg_name: &dst_ll as *const _ as *mut libc::c_void,
-                            msg_namelen: std::mem::size_of::<libc::sockaddr_ll>() as u32,
-                            msg_iov: iov as *const _ as *mut libc::iovec,
-                            msg_iovlen: 1,
-                            msg_control: std::ptr::null_mut(),
-                            msg_controllen: 0,
-                            msg_flags: 0,
-                        },
-                        msg_len: 0,
-                    }
-                }).collect();
-                unsafe { libc::sendmmsg(tx_sock, msgvec.as_mut_ptr(), msgvec.len() as u32, 0) }
-            }
-        };
-        if sent > 0 { total_sent += sent as u64; }
+        }
 
-        // Non-blocking drain — returns immediately if no data
+        // Non-blocking drain — only real SYN-ACKs (loopback filtered by kernel)
         drain_rx_nonblock(rx_sock, &mut found_set, &mut total_found, &ip_chan, config.port, &config.hosts_found);
 
+        // 3-second progress report with rolling pkt/s
         let report_elapsed = last_report.elapsed();
         if report_elapsed >= Duration::from_secs(3) {
             let delta = total_sent - prev_sent;
@@ -325,9 +320,10 @@ pub async fn run_raw_scanner(
             prev_sent = total_sent;
         }
 
-        let elapsed = batch_start.elapsed();
-        if elapsed < batch_ival {
-            tokio::time::sleep(batch_ival - elapsed).await;
+        // Rate limiter sleep
+        let elapsed_ns = batch_start.elapsed().as_nanos() as u64;
+        if elapsed_ns < batch_ival_ns {
+            std::thread::sleep(Duration::from_nanos(batch_ival_ns - elapsed_ns));
         }
     }
 
@@ -349,7 +345,7 @@ fn drain_rx_nonblock(
             libc::recvfrom(rx_sock, buf.as_mut_ptr() as *mut libc::c_void, 128, 0,
                 std::ptr::null_mut(), std::ptr::null_mut())
         };
-        if n < 0 { break; } // EAGAIN or EWOULDBLOCK — no more data
+        if n < 0 { break; }
         if (n as usize) < 54 { continue; }
         if buf[23] != 6 { continue; }
         if buf[47] & 0x12 != 0x12 { continue; }
@@ -362,10 +358,6 @@ fn drain_rx_nonblock(
             ip_chan.queue.lock().unwrap().push_back(ip_to_str(src_ip));
         }
     }
-}
-
-fn ip_to_str(v: u32) -> String {
-    format!("{}.{}.{}.{}", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
 }
 
 #[cfg(test)]
@@ -392,6 +384,6 @@ mod tests {
             0xC0A80001, 0x0A000001, 40000, 25565, 100,
         );
         assert_eq!(pkt.len(), 54);
-        assert_eq!(pkt[47], 0x02); // SYN
+        assert_eq!(pkt[47], 0x02);
     }
 }
