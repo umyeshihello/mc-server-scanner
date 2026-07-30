@@ -47,7 +47,7 @@
 </div>
 
 <style>
-	.container { max-width:700px; margin:0 auto; padding:20px; }
+	.container { max-width:700px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
 	.back-link { color:#58a6ff; text-decoration:none; font-size:14px; display:inline-block; margin-bottom:16px; }
 	.back-link:hover { text-decoration:underline; }
 	h1 { font-size:20px; font-weight:600; margin-bottom:20px; }

@@ -19,7 +19,7 @@
 </div>
 
 <style>
-	.error-page { text-align:center; padding:80px 20px; }
+	.error-page { text-align:center; padding:80px 20px; height:100vh; overflow-y:auto; }
 	.code { font-size:72px; font-weight:800; color:#30363d; line-height:1; margin-bottom:8px; }
 	h1 { font-size:24px; font-weight:600; margin-bottom:8px; }
 	.muted { color:#8b949e; font-size:14px; }
