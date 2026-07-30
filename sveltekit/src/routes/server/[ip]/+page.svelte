@@ -4,30 +4,44 @@
 
 	let detail = $state<any>(null);
 	let loading = $state(true);
+	let fetchError = $state(false);
 	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
 	const ip = () => $page.params.ip;
 
 	onMount(async () => {
-		const r = await fetch('/api/servers/' + ip());
-		if (r.ok) detail = await r.json();
+		try {
+			const r = await fetch('/api/servers/' + ip());
+			if (r.ok) detail = await r.json();
+			else fetchError = true;
+		} catch {
+			fetchError = true;
+		}
 		loading = false;
 	});
 
 	async function refresh() {
-		const r = await fetch('/api/servers/' + ip());
-		if (r.ok) detail = await r.json();
+		loading = true;
+		try {
+			const r = await fetch('/api/servers/' + ip());
+			if (r.ok) detail = await r.json();
+			else fetchError = true;
+		} catch {
+			fetchError = true;
+		}
+		loading = false;
 	}
 
+	const ipStore = () => $page.params.ip;
 
 	async function showHistoryPlayers(scanned_at: string) {
-		const r = await fetch(`/api/servers/${ip()}/history/${encodeURIComponent(scanned_at)}/players`);
+		const r = await fetch(`/api/servers/${ipStore()}/history/${encodeURIComponent(scanned_at)}/players`);
 		if (r.ok) historyPlayers = await r.json();
 		else historyPlayers = { scanned_at, players: [] };
 	}
 
 	async function copyIp() {
-		await navigator.clipboard.writeText(ip());
+		await navigator.clipboard.writeText(ipStore());
 	}
 
 	function fmtMotd(m: string | null): string {
@@ -39,14 +53,14 @@
 		await fetch('/api/rescan', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ ip: ip() })
+			body: JSON.stringify({ ip: ipStore() })
 		});
 		setTimeout(refresh, 3000);
 	}
 
 	async function del() {
 		if (!confirm('Delete this server?')) return;
-		await fetch('/api/servers/' + ip(), { method: 'DELETE' });
+		await fetch('/api/servers/' + ipStore(), { method: 'DELETE' });
 		window.location.href = '/';
 	}
 </script>
