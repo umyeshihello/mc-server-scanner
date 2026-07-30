@@ -214,6 +214,8 @@ async fn probe_task(
 
 /// Probe a single server: query via Minecraft protocol, store results.
 pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<ScannerState>) {
+    state.servers_scanned.fetch_add(1, Ordering::SeqCst);
+
     let addr: SocketAddr = match format!("{ip}:{port}").parse() {
         Ok(a) => a,
         Err(_) => return,

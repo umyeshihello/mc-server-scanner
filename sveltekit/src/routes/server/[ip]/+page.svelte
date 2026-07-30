@@ -22,6 +22,10 @@
 		else historyPlayers = { scanned_at, players: [] };
 	}
 
+	async function copyIp() {
+		await navigator.clipboard.writeText(ip());
+	}
+
 	function fmtMotd(m: string | null): string {
 		if (!m) return '-';
 		return m.replace(/[§&][0-9a-fk-or]/gi, '');
@@ -59,8 +63,12 @@
 					<img src={s.icon} alt="" class="server-icon-large" />
 				{/if}
 				<div>
-					<h1 class="mono">{s.ip}:{s.port ?? 25565}</h1>
+					<h1 class="mono"><button class="link-btn ip-copy" onclick={copyIp} title="Click to copy">{s.ip}</button><span class="port">:{s.port ?? 25565}</span></h1>
 					<p class="subtitle">{s.version_name || 'Unknown version'}</p>
+					<div class="external-links">
+						<a href="https://ipinfo.io/{s.ip}" target="_blank" class="ext-link">ipinfo.io</a>
+						<a href="https://shodan.io/host/{s.ip}" target="_blank" class="ext-link">Shodan</a>
+					</div>
 				</div>
 			</div>
 			<div class="header-actions">
@@ -238,4 +246,11 @@
 .link-btn:hover { color:#79c0ff; }
 .history-players-popup { margin-top:12px; padding:12px; background:#0d1117; border:1px solid #30363d; border-radius:6px; }
 .history-players-popup .section-label { display:flex; justify-content:space-between; align-items:center; }
+.ip-copy { font-size:inherit; font-family:inherit; color:#e6edf3; text-decoration:none; padding:2px 6px; border-radius:4px; }
+.ip-copy:hover { background:#21262d; color:#58a6ff; text-decoration:none; }
+.ip-copy:active { background:#30363d; }
+.port { color:#8b949e; font-weight:400; font-size:14px; }
+.external-links { display:flex; gap:8px; margin-top:6px; }
+.ext-link { font-size:12px; padding:2px 8px; background:#0d1117; border:1px solid #21262d; border-radius:4px; color:#8b949e; }
+.ext-link:hover { border-color:#58a6ff; color:#58a6ff; text-decoration:none; }
 </style>
