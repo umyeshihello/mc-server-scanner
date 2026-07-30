@@ -1,0 +1,27 @@
+{
+	"/": [
+		"src/routes/+page.ts",
+		"src/routes/+page.server.ts"
+	],
+	"/api/control": [
+		"src/routes/api/control/+server.ts"
+	],
+	"/api/rescan": [
+		"src/routes/api/rescan/+server.ts"
+	],
+	"/api/servers/clear": [
+		"src/routes/api/servers/clear/+server.ts"
+	],
+	"/api/servers/since": [
+		"src/routes/api/servers/since/+server.ts"
+	],
+	"/api/servers/[ip]": [
+		"src/routes/api/servers/[ip]/+server.ts"
+	],
+	"/api/status": [
+		"src/routes/api/status/+server.ts"
+	],
+	"/server/[ip]": [
+		"src/routes/server/[ip]/+page.ts"
+	]
+}

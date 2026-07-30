@@ -29,6 +29,18 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  mc-scanner-rust:
+    build: /home/miku/mc-server-scanner-rs
+    environment:
+      DATABASE_URL: postgres://mcscanner:mcscanner_pass@postgres:5432/mcscanner
+      RUST_LOG: info
+    cap_add:
+      - NET_RAW
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   sveltekit:
     build: ./sveltekit
     environment:
