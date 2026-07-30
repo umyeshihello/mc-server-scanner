@@ -8,9 +8,6 @@ use tracing::{info, warn};
 
 use crate::scanner::is_dod_block;
 
-const BATCH_SIZE: usize = 65536;
-const TX_BUF_SIZE: usize = 65536;
-
 static IP_ID: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 pub struct RawScanConfig {
@@ -162,14 +159,15 @@ pub async fn run_raw_scanner(
     let mut total_sent = 0u64;
     let mut total_found = 0u64;
     let mut last_report = Instant::now();
-    let batch_ival = Duration::from_secs_f64(BATCH_SIZE as f64 / config.rate as f64);
-    let mut batch_buf = Vec::with_capacity(TX_BUF_SIZE);
+    let batch_size = (config.rate / 10).max(1000) as usize;
+    let batch_ival = Duration::from_secs_f64(batch_size as f64 / config.rate as f64);
+    let mut batch_buf = Vec::with_capacity(batch_size);
 
     while !stop_flag.load(Ordering::SeqCst) {
         let batch_start = Instant::now();
         batch_buf.clear();
 
-        for _ in 0..BATCH_SIZE {
+        for _ in 0..batch_size {
             match permutor.next() {
                 Some(ip) => {
                     if is_dod_block(ip) { continue; }
