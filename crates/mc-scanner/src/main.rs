@@ -101,6 +101,7 @@ async fn main() {
         .route("/api/control", post(routes::post_control))
         .route("/api/servers", get(routes::list_servers))
         .route("/api/servers/clear", post(routes::clear_all))
+        .route("/api/servers/export", get(routes::export_servers))
         .route("/api/servers/:ip", get(routes::get_server).delete(routes::delete_server))
         .route("/api/servers/:ip/history/:history_id/players", get(routes::get_history_players))
         .route("/api/rescan", post(routes::rescan_server))

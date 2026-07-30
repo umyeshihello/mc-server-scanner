@@ -310,6 +310,9 @@
 		width:50px; padding:3px 6px; border:1px solid #30363d; border-radius:4px;
 		background:#0d1117; color:#c9d1d9; font-size:13px; text-align:center;
 	}
+	.page-jump::-webkit-outer-spin-button,
+	.page-jump::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+	.page-jump[type=number] { -moz-appearance:textfield; }
 	.page-jump:focus { border-color:#58a6ff; outline:none; }
 	.page-total { color:#8b949e; }
 </style>

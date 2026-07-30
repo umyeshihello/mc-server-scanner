@@ -1,6 +1,7 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::IntoResponse,
     Json,
 };
 use serde::Deserialize;
@@ -201,6 +202,55 @@ pub async fn get_history_players(
     };
     let players = db::get_scan_players(&state.pool, server.id, &scanned_at).await.unwrap_or_default();
     Ok(Json(serde_json::json!({"players": players, "scanned_at": scanned_at})))
+}
+
+/// Export all servers as JSON or CSV.
+pub async fn export_servers(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> Result<(StatusCode, axum::response::Response), (StatusCode, Json<serde_json::Value>)> {
+    let servers = match db::list_servers(&state.pool, None, "last_seen", "desc", 1, 999_999_999).await {
+        Ok(r) => r.servers,
+        Err(e) => {
+            warn!("DB error: {e}");
+            return Err(json_internal("database error"));
+        }
+    };
+
+    let fmt = params.q.as_deref().unwrap_or("json");
+
+    if fmt == "csv" {
+        let mut csv = String::from("ip,port,version_name,protocol,motd,players_online,players_max,latency_ms,first_seen,last_seen\n");
+        for s in &servers {
+            csv.push_str(&format!(
+                "{},{},{},{},{},{},{},{},{},{}\n",
+                s.ip, s.port,
+                s.version_name.as_deref().unwrap_or(""),
+                s.protocol.unwrap_or(0),
+                escape_csv(&s.motd.as_deref().unwrap_or("")),
+                s.players_online.unwrap_or(0),
+                s.players_max.unwrap_or(0),
+                s.latency_ms.map(|l| format!("{l:.1}")).unwrap_or_default(),
+                s.first_seen.format("%Y-%m-%dT%H:%M:%SZ"),
+                s.last_seen.format("%Y-%m-%dT%H:%M:%SZ"),
+            ));
+        }
+        let headers = [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"servers.csv\""),
+        ];
+        Ok((StatusCode::OK, (headers, csv).into_response()))
+    } else {
+        Ok((StatusCode::OK, Json(serde_json::json!({"servers": servers})).into_response()))
+    }
+}
+
+fn escape_csv(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 /// Search players by name or UUID.
