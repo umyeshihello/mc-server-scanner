@@ -2,15 +2,17 @@ use crate::error::{Error, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Write a Minecraft VarInt.
-pub fn write_varint(buf: &mut Vec<u8>, mut val: i32) {
+pub fn write_varint(buf: &mut Vec<u8>, val: i32) {
+    // Use unsigned to avoid infinite loop on negative values (arithmetic right shift)
+    let mut uval = val as u32;
     loop {
-        let mut byte = (val as u8) & 0x7F;
-        val >>= 7;
-        if val != 0 {
+        let mut byte = (uval & 0x7F) as u8;
+        uval >>= 7;
+        if uval != 0 {
             byte |= 0x80;
         }
         buf.push(byte);
-        if val == 0 {
+        if uval == 0 {
             break;
         }
     }

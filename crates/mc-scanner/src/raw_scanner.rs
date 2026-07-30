@@ -161,6 +161,26 @@ fn bpf_filter_code(port: u16) -> Vec<libc::sock_filter> {
     ]
 }
 
+/// Attach a BPF filter to a raw socket to receive SYN-ACK packets.
+/// Must be called before any .await since sock_fprog contains a raw pointer.
+fn setup_bpf(rx_sock: i32, port: u16) {
+    let filter_code = bpf_filter_code(port);
+    let prog = libc::sock_fprog {
+        len: filter_code.len() as u16,
+        filter: filter_code.as_ptr() as *mut libc::sock_filter,
+    };
+    unsafe {
+        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER,
+            &prog as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::sock_fprog>() as u32);
+        let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
+        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_RCVTIMEO,
+            &tv as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::timeval>() as u32);
+    }
+    // prog.filter is consumed by kernel — the local variables drop safely after
+}
+
 // ── Main scanner ──
 
 pub async fn run_raw_scanner(
@@ -188,21 +208,8 @@ pub async fn run_raw_scanner(
         fd
     };
 
-    // BPF
-    let filter_code = bpf_filter_code(config.port);
-    let prog = libc::sock_fprog {
-        len: filter_code.len() as u16,
-        filter: filter_code.as_ptr() as *mut libc::sock_filter,
-    };
-    unsafe {
-        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER,
-            &prog as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::sock_fprog>() as u32);
-        let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
-        libc::setsockopt(rx_sock, libc::SOL_SOCKET, libc::SO_RCVTIMEO,
-            &tv as *const _ as *const libc::c_void,
-            std::mem::size_of::<libc::timeval>() as u32);
-    }
+    // BPF — must be done before any .await (raw pointer in sock_fprog)
+    setup_bpf(rx_sock, config.port);
 
     let mut permutor = IpPermutor::new(config.start_ip, config.end_ip);
     let mut seq = 12345u32;
