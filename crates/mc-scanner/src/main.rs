@@ -76,8 +76,8 @@ async fn main() {
     let refresh_state = scanner_state.clone();
     tokio::spawn(async move {
         // Cooldown map: ip -> (last probe attempt, consecutive failures).
-        // Dead servers (3+ failures) back off to 6h so failed reprobes don't
-        // hammer them or flood scan_history.
+        // Backoff is an exponential ladder (15m → 30m → 1h → 2h → 4h → 6h cap)
+        // so short outages recover fast while clearly-dead servers stay gentle.
         let mut last_attempt: std::collections::HashMap<String, (Instant, u32)> = std::collections::HashMap::new();
         loop {
             refresh_stale_servers(&refresh_pool, refresh_state.clone(), &mut last_attempt).await;
@@ -201,11 +201,11 @@ async fn refresh_stale_servers(
     for (_id, ip, port, proto) in rows {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
         if let Some((t, fails)) = last_attempt.get(&ip) {
-            let cd = if *fails >= 3 {
-                Duration::from_secs(6 * 3600)
-            } else {
-                Duration::from_secs(15 * 60)
-            };
+            // Exponential backoff ladder: 15m, 30m, 1h, 2h, 4h, capped at 6h.
+            // Fast retries while a server might be briefly down, gentle once
+            // it's clearly dead, and quick to notice when it comes back.
+            let cd = (Duration::from_secs(15 * 60) * (1u32 << fails.min(&4)))
+                .min(Duration::from_secs(6 * 3600));
             if t.elapsed() < cd { continue; }
         }
         let fails = last_attempt.get(&ip).map(|(_, f)| *f).unwrap_or(0);
