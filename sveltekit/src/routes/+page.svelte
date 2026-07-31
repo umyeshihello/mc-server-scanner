@@ -122,22 +122,22 @@
 		}
 	}
 
-	let deleting = $state(new Set<string>());
+	let hiddenIps = $state<string[]>([]);
 
 	async function deleteServer(ip: string) {
-		if (deleting.has(ip)) return; // already deleting
-		deleting.add(ip); // triggers the fade-out transition
+		if (hiddenIps.includes(ip)) return; // already deleting
+		hiddenIps = [...hiddenIps, ip]; // triggers the fade-out transition
 		try {
 			const r = await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
 			if (!r.ok) throw new Error('delete failed');
 			// let the fade-out finish before refetching, or the re-render
 			// kills the transition mid-flight
 			setTimeout(() => {
-				deleting.delete(ip);
+				hiddenIps = hiddenIps.filter((x) => x !== ip);
 				goToPage(currentPage);
 			}, 260);
 		} catch {
-			deleting.delete(ip); // row fades back in
+			hiddenIps = hiddenIps.filter((x) => x !== ip); // row fades back in
 		}
 	}
 
@@ -266,7 +266,7 @@
 				</thead>
 				<tbody>
 					{#each servers as s (s.ip)}
-						{#if !deleting.has(s.ip)}
+						{#if !hiddenIps.includes(s.ip)}
 							<tr transition:fade={{ duration: 220 }}>
 							<td>
 								<a href="/server/{s.ip}" class="server-link">
