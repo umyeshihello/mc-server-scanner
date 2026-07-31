@@ -134,12 +134,6 @@
 		});
 	}
 
-	async function clearAll() {
-		if (!confirm('Delete ALL servers?')) return;
-		await fetch('/api/servers/clear', { method: 'POST' });
-		goToPage(1);
-	}
-
 	onMount(() => {
 		const iv = setInterval(async () => {
 			try {
@@ -238,10 +232,6 @@
 				<span class="material-symbols-outlined">{copied ? 'check' : 'content_copy'}</span>
 				{copied ? 'Copied' : 'Copy page'}
 			</button>
-			<button class="btn btn-ghost danger" onclick={clearAll} title="Delete all servers">
-				<span class="material-symbols-outlined">delete_sweep</span>
-				Clear all
-			</button>
 		</div>
 	</section>
 
@@ -325,9 +315,6 @@
 	.btn-outline:hover { border-color:#888; background:#161616; }
 	.btn-ghost { background:transparent; border-color:transparent; color:#9a9a9a; }
 	.btn-ghost:hover { background:#1c1c1c; color:#fff; }
-	.btn-ghost.danger:hover { color:#fff; }
-	.btn-ghost.danger .material-symbols-outlined { color:#b55; }
-	.btn-ghost.danger:hover .material-symbols-outlined { color:#f66; }
 
 	.control-bar { flex-direction:row; justify-content:space-between; align-items:center; flex-wrap:wrap; }
 	.control-group { display:flex; gap:12px; align-items:center; }

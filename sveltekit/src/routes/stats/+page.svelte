@@ -15,6 +15,16 @@
 				.catch(() => (error = 'Failed to load stats'));
 		}
 	});
+
+	async function clearAll() {
+		if (!confirm('Delete ALL servers? This cannot be undone.')) return;
+		const r = await fetch('/api/servers/clear', { method: 'POST' });
+		if (r.ok) {
+			stats = null;
+			// reload stats to show emptied tables
+			fetch('/api/stats').then((res) => res.ok && res.json().then((d) => (stats = d)));
+		}
+	}
 </script>
 
 <svelte:head><title>Stats | MC Scanner</title></svelte:head>
@@ -43,6 +53,21 @@
 				<div class="stat-size">database size</div>
 			</div>
 		</div>
+
+		<!-- Danger zone -->
+		<section class="danger-zone">
+			<div class="danger-info">
+				<span class="material-symbols-outlined">warning</span>
+				<div>
+					<div class="danger-title">Danger zone</div>
+					<div class="danger-desc">Permanently deletes every server, its scan history, and player samples from the database.</div>
+				</div>
+			</div>
+			<button class="btn btn-danger" onclick={clearAll}>
+				<span class="material-symbols-outlined">delete_sweep</span>
+				Clear all
+			</button>
+		</section>
 	{:else if !error}
 		<div class="loading"><span class="spinner"></span> Loading…</div>
 	{/if}
@@ -65,6 +90,25 @@
 	.stat-size { font-size:12px; color:#7a7a7a; }
 	.error-card { flex-direction:row; align-items:center; gap:10px; color:#f66; }
 	.error-card .material-symbols-outlined { font-size:20px; }
+
+	.danger-zone {
+		display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
+		margin-top:28px; padding:16px 20px;
+		background:#0d0d0d; border:1px solid #3a2a2a; border-radius:10px;
+	}
+	.danger-info { display:flex; align-items:center; gap:12px; }
+	.danger-info .material-symbols-outlined { color:#c66; font-size:22px; }
+	.danger-title { font-size:13px; font-weight:600; }
+	.danger-desc { font-size:12px; color:#8a7a7a; margin-top:2px; max-width:440px; }
+	.btn {
+		display:inline-flex; align-items:center; gap:6px;
+		padding:8px 16px; border-radius:8px; border:1px solid transparent;
+		font-size:13.5px; font-weight:500; cursor:pointer; white-space:nowrap;
+	}
+	.btn .material-symbols-outlined { font-size:18px; }
+	.btn-danger { background:transparent; border-color:#5a3030; color:#e88; }
+	.btn-danger:hover { background:#1a1010; border-color:#c66; color:#f99; }
+
 	.loading { display:flex; align-items:center; gap:12px; color:#9a9a9a; padding:40px; justify-content:center; }
 	.spinner {
 		width:16px; height:16px; border:2px solid #2a2a2a; border-top-color:#fff;
