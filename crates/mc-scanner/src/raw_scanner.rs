@@ -245,9 +245,16 @@ pub fn run_raw_scanner_blocking(
         batch_buf.clear();
 
         for _ in 0..batch_size {
-            match permutor.next() {
+            // Retry until we get a non-DoD IP (or the range is exhausted)
+            let ip = loop {
+                match permutor.next() {
+                    Some(ip) if !is_dod_block(ip) => break Some(ip),
+                    Some(_) => continue, // DoD block — skip and retry
+                    None => break None,  // range exhausted
+                }
+            };
+            match ip {
                 Some(ip) => {
-                    if is_dod_block(ip) { continue; }
                     batch_buf.push(build_syn_eth(&src_mac, &dst_mac, config.src_ip, ip, sport, config.port, seq));
                     seq = seq.wrapping_add(1);
                     sport = sport.wrapping_add(1);
