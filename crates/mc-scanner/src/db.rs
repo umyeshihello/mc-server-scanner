@@ -219,10 +219,12 @@ pub async fn get_server_players(
     // back to the previous scan's players. ±2s window tolerates the
     // microsecond skew between the history row and its samples.
     sqlx::query_as::<_, PlayerSample>(
-        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at BETWEEN \
+        "SELECT DISTINCT ON (ps.player_uuid, ps.player_name) ps.* \
+         FROM player_samples ps \
+         WHERE ps.server_id = $1 AND ps.scanned_at BETWEEN \
          (SELECT MAX(scanned_at) FROM scan_history WHERE server_id = $1) - interval '2 seconds' \
          AND (SELECT MAX(scanned_at) FROM scan_history WHERE server_id = $1) + interval '2 seconds' \
-         ORDER BY player_name",
+         ORDER BY ps.player_uuid, ps.player_name, ps.id",
     )
     .bind(server_id)
     .fetch_all(pool)
@@ -235,7 +237,10 @@ pub async fn get_scan_players(
     scanned_at: &str,
 ) -> Result<Vec<PlayerSample>, sqlx::Error> {
     sqlx::query_as::<_, PlayerSample>(
-        "SELECT * FROM player_samples WHERE server_id = $1 AND scanned_at BETWEEN $2::timestamptz - interval '2 seconds' AND $2::timestamptz + interval '2 seconds' ORDER BY player_name",
+        "SELECT DISTINCT ON (ps.player_uuid, ps.player_name) ps.* \
+         FROM player_samples ps \
+         WHERE ps.server_id = $1 AND ps.scanned_at BETWEEN $2::timestamptz - interval '2 seconds' AND $2::timestamptz + interval '2 seconds' \
+         ORDER BY ps.player_uuid, ps.player_name, ps.id",
     )
     .bind(server_id)
     .bind(scanned_at)
