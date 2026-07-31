@@ -129,24 +129,51 @@ async fn main() {
         .expect("Server failed");
 }
 
-/// Rolling refresh: probe a small batch of the oldest stale servers (>6h since
-/// last seen), oldest first, with a per-server cooldown so dead servers don't
-/// get hammered every cycle. Runs every ~15s from the background task.
+/// Self-tuning rolling refresh.
+///
+/// Every cycle (~5s): measure how many servers are stale (>6h since last seen),
+/// then size the probe batch to clear that backlog within a target window
+/// (30 min). Clamped to a gentle floor (20) so we never go fully idle with a
+/// backlog, and a ceiling (100) so a huge backlog can't swamp the VPS. Skips
+/// entirely when nothing is stale.
 async fn refresh_stale_servers(
     pool: &sqlx::PgPool,
     state: Arc<ScannerState>,
     last_attempt: &mut std::collections::HashMap<String, Instant>,
 ) {
-    // Look at a random 200-server window of stale servers (oldest first within
-    // the window) so dead servers can't starve live ones; skip any probed in
-    // the last 15 min.
-    let rows: Vec<(i64, String, i32)> = match sqlx::query_as(
-        "SELECT id, host(ip) AS ip, port FROM servers \
+    // How many servers are stale right now
+    let stale: i64 = match sqlx::query_scalar(
+        "SELECT count(*) FROM servers WHERE last_seen < NOW() - INTERVAL '6 hours'"
+    )
+    .fetch_one(pool)
+    .await
+    {
+        Ok(n) => n,
+        Err(e) => {
+            warn!("Failed to count stale servers: {e}");
+            return;
+        }
+    };
+    if stale == 0 { return; }
+
+    // Probes per cycle to clear the backlog in 30 min: backlog / number of
+    // cycles in 30 min (~5s per cycle → 360 cycles).
+    let target_cycles = (30 * 60 / 5) as i64; // 360
+    let mut want = (stale + target_cycles - 1) / target_cycles; // ceil
+    want = want.clamp(20, 100);
+
+    // Window: look at enough candidates that 15-min-cooldown skips don't
+    // starve the batch. 10x the desired probes.
+    let window = (want * 10).max(200);
+
+    let rows: Vec<(i64, String, i32, Option<i32>)> = match sqlx::query_as(
+        "SELECT id, host(ip) AS ip, port, protocol FROM servers \
          WHERE last_seen < NOW() - INTERVAL '6 hours' \
          ORDER BY last_seen ASC \
-         LIMIT 200 OFFSET (SELECT floor(random() * GREATEST(1, count(*))) \
+         LIMIT $1 OFFSET (SELECT floor(random() * GREATEST(1, count(*))) \
                            FROM servers WHERE last_seen < NOW() - INTERVAL '6 hours')"
     )
+    .bind(window)
     .fetch_all(pool)
     .await
     {
@@ -157,18 +184,16 @@ async fn refresh_stale_servers(
         }
     };
 
-    if rows.is_empty() { return; }
-
-    // Collect up to 20 candidates not probed in the last 15 min.
-    let mut to_probe: Vec<(String, i32)> = Vec::new();
-    for (_id, ip, port) in rows {
+    // Collect candidates not probed in the last 15 min.
+    let mut to_probe: Vec<(String, i32, Option<i32>)> = Vec::new();
+    for (_id, ip, port, proto) in rows {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
         if let Some(t) = last_attempt.get(&ip) {
             if t.elapsed() < Duration::from_secs(15 * 60) { continue; }
         }
         last_attempt.insert(ip.clone(), Instant::now());
-        to_probe.push((ip, port));
-        if to_probe.len() >= 20 { break; }
+        to_probe.push((ip, port, proto));
+        if to_probe.len() as i64 >= want { break; }
     }
 
     if to_probe.is_empty() { return; }
@@ -176,17 +201,17 @@ async fn refresh_stale_servers(
     // Probe all candidates concurrently — each probe is async and independent.
     let probed_n = to_probe.len();
     let mut tasks = Vec::new();
-    for (ip, port) in to_probe {
+    for (ip, port, proto) in to_probe {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
         let pool = pool.clone();
         let state = state.clone();
         tasks.push(tokio::spawn(async move {
-            scanner::probe_one(&pool, &ip, port as u16, &state).await;
+            scanner::probe_one_hinted(&pool, &ip, port as u16, proto, &state).await;
         }));
     }
     for t in tasks {
         let _ = t.await;
     }
 
-    info!("Rolling refresh: probed {probed_n} stale servers");
+    info!("Rolling refresh: probed {probed_n} of {stale} stale servers");
 }

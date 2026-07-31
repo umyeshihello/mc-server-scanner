@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use mc_proto::probe::query_server;
@@ -233,6 +233,29 @@ async fn probe_task(
 
 /// Probe a single server: query via Minecraft protocol, store results.
 pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<ScannerState>) {
+    probe_one_inner(pool, ip, port, None, state).await;
+}
+
+/// Like `probe_one` but tries the server's last-known protocol version first
+/// (from the DB) so re-probes usually succeed on attempt #1 instead of walking
+/// all ~50 versions.
+pub async fn probe_one_hinted(
+    pool: &sqlx::PgPool,
+    ip: &str,
+    port: u16,
+    protocol_hint: Option<i32>,
+    state: &Arc<ScannerState>,
+) {
+    probe_one_inner(pool, ip, port, protocol_hint, state).await;
+}
+
+async fn probe_one_inner(
+    pool: &sqlx::PgPool,
+    ip: &str,
+    port: u16,
+    protocol_hint: Option<i32>,
+    state: &Arc<ScannerState>,
+) {
     state.servers_scanned.fetch_add(1, Ordering::SeqCst);
 
     let addr: SocketAddr = match format!("{ip}:{port}").parse() {
@@ -240,14 +263,22 @@ pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<Sca
         Err(_) => return,
     };
 
-    let protocols = [776, 775, 774, 773, 772, 771, 770, 769, 768, 767,
-                     766, 765, 764, 763, 762, 761, 760, 759, 758, 757,
-                     756, 755, 754, 753, 752, 751, 736, 735, 578, 575,
-                     573, 498, 490, 485, 480, 477, 404, 401, 393, 340,
-                     338, 335, 316, 315, 210, 110, 109, 108, 107, 47];
+    // Known protocol first, then the most common versions, then the full sweep.
+    let protocols: Vec<i32> = match protocol_hint {
+        Some(p) if p > 0 => vec![p, 776, 767, 763, 754, 340, 47],
+        _ => vec![776, 775, 774, 773, 772, 771, 770, 769, 768, 767,
+                  766, 765, 764, 763, 762, 761, 760, 759, 758, 757,
+                  756, 755, 754, 753, 752, 751, 736, 735, 578, 575,
+                  573, 498, 490, 485, 480, 477, 404, 401, 393, 340,
+                  338, 335, 316, 315, 210, 110, 109, 108, 107, 47],
+    };
+
+    // Hard cap: don't let a hostile server stall the whole refresh batch.
+    let deadline = Instant::now() + Duration::from_secs(6);
 
     for proto in protocols {
         if state.stop_flag.load(Ordering::SeqCst) { return; }
+        if Instant::now() >= deadline { return; }
         match query_server(&addr, proto).await {
             Ok(resp) => {
                 state.discovered.fetch_add(1, Ordering::SeqCst);
