@@ -2,10 +2,18 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { page } from '$app/stores';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import Pagination from '$lib/components/Pagination.svelte';
 
 	let { data }: { data: import('./$types.js').PageData } = $props();
+
+	// Local copy of the current page's rows — this is what the table renders.
+	// It re-syncs whenever the load function returns new data, so optimistic
+	// deletes stay gone without fighting the server state.
+	let rows = $state(data.servers);
+	$effect(() => {
+		rows = data.servers;
+	});
 
 	// URL is the source of truth for view state
 	let currentPage = $derived(Number($page.url.searchParams.get('page') || '1'));
@@ -26,7 +34,6 @@
 		pmaxInput = $page.url.searchParams.get('pmax') || '';
 	});
 
-	const servers = $derived(data.servers);
 	const total = $derived(data.total);
 	const totalPages = $derived(data.total_pages);
 
@@ -81,7 +88,7 @@
 
 	let copied = $state(false);
 	async function copyServers() {
-		const lines = servers.map((s: any) => `${s.ip}:${s.port ?? 25565}`);
+		const lines = rows.map((s: any) => `${s.ip}:${s.port ?? 25565}`);
 		try {
 			await navigator.clipboard.writeText(lines.join('\n'));
 			copied = true;
@@ -122,22 +129,15 @@
 		}
 	}
 
-	let hiddenIps = $state<string[]>([]);
-
 	async function deleteServer(ip: string) {
-		if (hiddenIps.includes(ip)) return; // already deleting
-		hiddenIps = [...hiddenIps, ip]; // triggers the fade-out transition
+		if (!rows.some((r) => r.ip === ip)) return;
+		rows = rows.filter((r) => r.ip !== ip); // optimistic remove → fade-out
 		try {
 			const r = await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
 			if (!r.ok) throw new Error('delete failed');
-			// let the fade-out finish before refetching, or the re-render
-			// kills the transition mid-flight
-			setTimeout(() => {
-				hiddenIps = hiddenIps.filter((x) => x !== ip);
-				goToPage(currentPage);
-			}, 260);
+			await invalidateAll(); // refresh totals + stay in sync with server
 		} catch {
-			hiddenIps = hiddenIps.filter((x) => x !== ip); // row fades back in
+			rows = data.servers; // restore the real list on failure
 		}
 	}
 
@@ -265,9 +265,8 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each servers as s (s.ip)}
-						{#if !hiddenIps.includes(s.ip)}
-							<tr transition:fade={{ duration: 220 }}>
+					{#each rows as s (s.ip)}
+						<tr transition:fade={{ duration: 220 }}>
 							<td>
 								<a href="/server/{s.ip}" class="server-link">
 									{#if s.icon}
@@ -295,9 +294,8 @@
 								</button>
 							</td>
 						</tr>
-						{/if}
 					{/each}
-					{#if servers.length === 0}
+					{#if rows.length === 0}
 						<tr><td colspan={columns.length + 1} class="empty">No servers match.</td></tr>
 					{/if}
 				</tbody>
