@@ -5,7 +5,7 @@ mod scanner;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{routing::{get, post}, Router};
 use clap::Parser;
@@ -61,14 +61,19 @@ async fn main() {
     let scanner_state = ScannerState::new();
     scanner_state.scan_rate.store(cli.scan_rate, Ordering::SeqCst);
 
-    // ── Background refresher (every 6 hours) ──
+    // ── Background refresher (rolling: re-probe servers stale >6h, spread over time) ──
     let refresh_pool = pool.clone();
     let refresh_state = scanner_state.clone();
     tokio::spawn(async move {
+        // Cooldown map: ip -> last probe attempt, so dead servers don't get
+        // hammered every cycle while still rotating through the rest.
+        let mut last_attempt: std::collections::HashMap<String, Instant> = std::collections::HashMap::new();
         loop {
-            tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await;
-            info!("Starting background refresh of all servers...");
-            refresh_all_servers(&refresh_pool, refresh_state.clone()).await;
+            refresh_stale_servers(&refresh_pool, refresh_state.clone(), &mut last_attempt).await;
+            if last_attempt.len() > 10_000 {
+                last_attempt.retain(|_, t| t.elapsed() < Duration::from_secs(15 * 60));
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
         }
     });
 
@@ -124,10 +129,23 @@ async fn main() {
         .expect("Server failed");
 }
 
-/// Refresh ALL known servers in the database with current status.
-async fn refresh_all_servers(pool: &sqlx::PgPool, state: Arc<ScannerState>) {
+/// Rolling refresh: probe a small batch of the oldest stale servers (>6h since
+/// last seen), oldest first, with a per-server cooldown so dead servers don't
+/// get hammered every cycle. Runs every ~15s from the background task.
+async fn refresh_stale_servers(
+    pool: &sqlx::PgPool,
+    state: Arc<ScannerState>,
+    last_attempt: &mut std::collections::HashMap<String, Instant>,
+) {
+    // Look at a random 200-server window of stale servers (oldest first within
+    // the window) so dead servers can't starve live ones; skip any probed in
+    // the last 15 min.
     let rows: Vec<(i64, String, i32)> = match sqlx::query_as(
-        "SELECT id, ip::text, port FROM servers WHERE last_seen < NOW() - INTERVAL '6 hours' ORDER BY last_seen ASC"
+        "SELECT id, host(ip) AS ip, port FROM servers \
+         WHERE last_seen < NOW() - INTERVAL '6 hours' \
+         ORDER BY last_seen ASC \
+         LIMIT 200 OFFSET (SELECT floor(random() * GREATEST(1, count(*))) \
+                           FROM servers WHERE last_seen < NOW() - INTERVAL '6 hours')"
     )
     .fetch_all(pool)
     .await
@@ -139,16 +157,23 @@ async fn refresh_all_servers(pool: &sqlx::PgPool, state: Arc<ScannerState>) {
         }
     };
 
-    info!("Refreshing {} servers...", rows.len());
+    if rows.is_empty() { return; }
 
-    for (_id, ip, port) in &rows {
-        if state.stop_flag.load(Ordering::SeqCst) {
-            break;
+    let mut probed = 0;
+    for (_id, ip, port) in rows {
+        if state.stop_flag.load(Ordering::SeqCst) { break; }
+        if let Some(t) = last_attempt.get(&ip) {
+            if t.elapsed() < Duration::from_secs(15 * 60) { continue; }
         }
-        scanner::probe_one(pool, ip, *port as u16, &state).await;
-        // Small delay to avoid hammering
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        last_attempt.insert(ip.clone(), Instant::now());
+        scanner::probe_one(pool, &ip, port as u16, &state).await;
+        probed += 1;
+        // Small delay to spread probes out
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if probed >= 20 { break; }
     }
 
-    info!("Refresh complete.");
+    if probed > 0 {
+        info!("Rolling refresh: probed {probed} stale servers");
+    }
 }
