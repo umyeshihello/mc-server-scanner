@@ -298,7 +298,7 @@
 		</div>
 	</section>
 
-	<Pagination {page} {totalPages} {total} go={goToPage} />
+	<Pagination page={currentPage} {totalPages} {total} go={goToPage} />
 </div>
 
 <style>
