@@ -21,4 +21,5 @@ tower = "0.4"
 rand = "0.8"
 libc = "0.2"
 byteorder = "1"
+base64 = "0.22"
 

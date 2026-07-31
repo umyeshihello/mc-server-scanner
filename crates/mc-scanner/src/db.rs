@@ -25,7 +25,6 @@ pub struct ScanHistory {
     pub server_id: i64,
     pub version_name: Option<String>,
     pub motd: Option<String>,
-    pub icon: Option<String>,
     pub players_online: Option<i32>,
     pub players_max: Option<i32>,
     pub latency_ms: Option<f64>,
@@ -142,7 +141,9 @@ pub async fn list_servers_filtered(
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
 
     let query_str = format!(
-        "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
+        "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
+         CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
+         players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
     );
     let servers = sqlx::query_as::<_, Server>(&query_str)
         .bind(&search_pat)
@@ -167,7 +168,9 @@ pub async fn get_server(
     pool: &PgPool,
     ip: &str,
 ) -> Result<Option<Server>, sqlx::Error> {
-    sqlx::query_as::<_, Server>("SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
+    sqlx::query_as::<_, Server>("SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
+        CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
+        players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
         .bind(ip)
         .fetch_optional(pool)
         .await

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use base64::Engine as _;
 use mc_proto::probe::query_server;
 
 use crate::raw_scanner::{self, RawScanConfig};
@@ -288,6 +289,11 @@ async fn probe_one_inner(
 
                 let motd = extract_motd(&resp.description);
                 let now = chrono::Utc::now();
+                // favicon arrives as a base64 data URI — store the raw bytes
+                let icon_bytes: Option<Vec<u8>> = resp.favicon.as_deref().and_then(|f| {
+                    let b64 = f.rsplit(',').next().unwrap_or(f).trim();
+                    base64::engine::general_purpose::STANDARD.decode(b64).ok()
+                });
 
                 let result = sqlx::query(
                     "INSERT INTO servers (ip, port, version_name, protocol, motd, icon, \
@@ -305,7 +311,7 @@ async fn probe_one_inner(
                 )
                 .bind(ip).bind(port as i32)
                 .bind(&resp.version.name).bind(resp.version.protocol)
-                .bind(&motd).bind(&resp.favicon)
+                .bind(&motd).bind(icon_bytes)
                 .bind(resp.players.online).bind(resp.players.max)
                 .bind(resp.latency_ms).bind(now)
                 .execute(pool).await;
@@ -319,11 +325,11 @@ async fn probe_one_inner(
                 let server_id = match server_row { Ok((id,)) => id, Err(_) => return };
 
                 let _ = sqlx::query(
-                    "INSERT INTO scan_history (server_id, version_name, motd, icon, \
+                    "INSERT INTO scan_history (server_id, version_name, motd, \
                      players_online, players_max, latency_ms) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)"
+                     VALUES ($1, $2, $3, $4, $5, $6)"
                 ).bind(server_id).bind(&resp.version.name).bind(&motd)
-                .bind(&resp.favicon).bind(resp.players.online)
+                .bind(resp.players.online)
                 .bind(resp.players.max).bind(resp.latency_ms)
                 .execute(pool).await;
 

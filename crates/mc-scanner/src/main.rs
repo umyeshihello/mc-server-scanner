@@ -49,11 +49,17 @@ async fn main() {
         .await
         .expect("Failed to connect to PostgreSQL");
 
-    // Run migrations — use raw_sql for multi-statement DDL
+    // Run migrations — use raw_sql for multi-statement DDL.
+    // 001 = initial schema, 002 = icon storage refactor. Both are idempotent
+    // and safe to run on every start.
     sqlx::raw_sql(include_str!("../migrations/001_initial.sql"))
         .execute(&pool)
         .await
-        .expect("Failed to run migrations");
+        .expect("Failed to run migrations 001");
+    sqlx::raw_sql(include_str!("../migrations/002_icons_refactor.sql"))
+        .execute(&pool)
+        .await
+        .expect("Failed to run migrations 002");
 
     info!("Database connected and migrated");
 
