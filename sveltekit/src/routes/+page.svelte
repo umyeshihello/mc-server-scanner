@@ -75,6 +75,16 @@
 		goto(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, page: 1 }), { replaceState: true, keepFocus: true });
 	}
 
+	let copied = $state(false);
+	async function copyServers() {
+		const lines = servers.map((s: any) => `${s.ip}:${s.port ?? 25565}`);
+		try {
+			await navigator.clipboard.writeText(lines.join('\n'));
+			copied = true;
+			setTimeout(() => copied = false, 1500);
+		} catch {}
+	}
+
 	function goToPage(p: number) {
 		if (p < 1) p = 1;
 		if (p > totalPages) p = totalPages;
@@ -208,6 +218,9 @@
 			onkeydown={e => e.key === 'Enter' && handleSearch()} />
 		<button class="btn-blue" onclick={handleSearch}>Apply</button>
 		<button class="btn-danger" onclick={clearFilters}>✕ Clear</button>
+		<button class="btn-blue" onclick={copyServers} title="Copy current page of servers to clipboard">
+			{copied ? '✓ Copied!' : '📋 Copy'}
+		</button>
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
 		<a href="/stats" class="btn-blue thin">📊 Stats</a>
 		<a href="/players" class="btn-blue thin">🎮 Players</a>
