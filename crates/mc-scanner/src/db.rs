@@ -263,6 +263,7 @@ pub async fn search_players(
          FROM player_samples ps \
          WHERE (ps.player_name ILIKE $1 OR ps.player_uuid ILIKE $1) \
            AND ps.player_uuid <> '00000000-0000-0000-0000-000000000000' \
+           AND ps.player_name ~ '^[A-Za-z0-9_]{1,16}$' \
          GROUP BY ps.player_name, ps.player_uuid \
          ORDER BY last_seen DESC \
          LIMIT $2 OFFSET $3"
