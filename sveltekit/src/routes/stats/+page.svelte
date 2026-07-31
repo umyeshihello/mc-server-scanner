@@ -116,7 +116,7 @@
 	.error-card { flex-direction:row; align-items:center; gap:10px; color:#f66; }
 	.error-card .material-symbols-outlined { font-size:20px; }
 
-	.api-ref { gap:12px; }
+	.api-ref { gap:12px; margin-top:28px; }
 	.api-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; }
 	.api-title .material-symbols-outlined { font-size:18px; color:#9a9a9a; }
 	.api-rows { display:flex; flex-direction:column; gap:8px; }
