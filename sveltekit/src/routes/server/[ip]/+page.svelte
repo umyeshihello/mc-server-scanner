@@ -1,20 +1,16 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-
+	import { page } from '$app/stores';
 	let { data }: { data: import('./$types.js').PageData } = $props();
 
 	let detail = $state(data.detail);
+	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
+
+	const ip = () => $page.params.ip;
 
 	async function refresh() {
 		const r = await fetch('/api/servers/' + ip());
 		if (r.ok) detail = await r.json();
 	}
-
-	const ip = () => $page.params.ip;
-
-	import { page } from '$app/stores';
-
-	let historyPlayers = $state<{scanned_at: string; players: any[]} | null>(null);
 
 	async function showHistoryPlayers(scanned_at: string) {
 		const r = await fetch(`/api/servers/${ip()}/history/${encodeURIComponent(scanned_at)}/players`);
@@ -50,20 +46,24 @@
 <svelte:head><title>Server {ip()} | MC Scanner</title></svelte:head>
 
 <div class="container">
-	<a href="/" class="back-link">← Back to scan</a>
+	<a href="/" class="back-link"><span class="material-symbols-outlined">arrow_back</span> Servers</a>
 
 	{#if detail}
 		{@const s = detail.server}
 		{@const history = detail.history ?? []}
 		{@const players = detail.players ?? []}
 
-		<div class="server-header">
-			<div class="ip-section">
+		<!-- Header -->
+		<div class="card header">
+			<div class="header-left">
 				{#if s.icon}
-					<img src={s.icon} alt="" class="server-icon-large" />
+					<img src={s.icon} alt="" class="server-icon" />
 				{/if}
 				<div>
-					<h1 class="mono"><button class="link-btn ip-copy" onclick={copyIp} title="Click to copy">{s.ip}</button><span class="port">:{s.port ?? 25565}</span></h1>
+					<h1 class="mono">
+						<button class="ip-btn" onclick={copyIp} title="Copy IP">{s.ip}</button>
+						<span class="port">:{s.port ?? 25565}</span>
+					</h1>
 					<p class="subtitle">{s.version_name || 'Unknown version'}</p>
 					<div class="external-links">
 						<a href="https://ipinfo.io/{s.ip}" target="_blank" class="ext-link">ipinfo.io</a>
@@ -72,11 +72,12 @@
 				</div>
 			</div>
 			<div class="header-actions">
-				<button class="btn-blue" onclick={rescan}>↻ Refresh</button>
-				<button class="btn-danger" onclick={del}>✕ Delete</button>
+				<button class="btn btn-outline" onclick={rescan}><span class="material-symbols-outlined">refresh</span> Refresh</button>
+				<button class="btn btn-outline danger" onclick={del}><span class="material-symbols-outlined">delete</span> Delete</button>
 			</div>
 		</div>
 
+		<!-- Info cards -->
 		<div class="info-grid">
 			<div class="info-card">
 				<div class="card-label">Players</div>
@@ -84,32 +85,36 @@
 			</div>
 			<div class="info-card">
 				<div class="card-label">Latency</div>
-				<div class="card-value">{s.latency_ms ? `${s.latency_ms.toFixed(0)}ms` : '-'}</div>
+				<div class="card-value">{s.latency_ms ? `${s.latency_ms.toFixed(0)}ms` : '—'}</div>
 			</div>
 			<div class="info-card">
 				<div class="card-label">Protocol</div>
-				<div class="card-value">{s.protocol ?? '-'}</div>
+				<div class="card-value">{s.protocol ?? '—'}</div>
 			</div>
 			<div class="info-card">
-				<div class="card-label">First Seen</div>
+				<div class="card-label">First seen</div>
 				<div class="card-value small">{new Date(s.first_seen).toLocaleString()}</div>
 			</div>
 			<div class="info-card">
-				<div class="card-label">Last Seen</div>
+				<div class="card-label">Last seen</div>
 				<div class="card-value small">{new Date(s.last_seen).toLocaleString()}</div>
 			</div>
 		</div>
 
+		<!-- MOTD -->
 		{#if s.motd}
-			<div class="motd-box">
+			<div class="card motd">
 				<div class="section-label">MOTD</div>
 				<div class="motd-text">{fmtMotd(s.motd)}</div>
 			</div>
 		{/if}
 
+		<!-- Online players -->
 		{#if players.length > 0}
 			<div class="section">
-				<div class="section-label">Online Players ({players.length} sample{players.length !== 1 ? 's' : ''})</div>
+				<div class="section-label">
+					Online players ({players.length} sample{players.length !== 1 ? 's' : ''})
+				</div>
 				<div class="players-grid">
 					{#each players as p}
 						<a href="/player/{p.player_uuid}" class="player-badge">
@@ -121,9 +126,10 @@
 			</div>
 		{/if}
 
+		<!-- Scan history -->
 		{#if history.length > 0}
 			<div class="section">
-				<div class="section-label">Scan History ({history.length} scans)</div>
+				<div class="section-label">Scan history ({history.length} scans)</div>
 				<div class="table-wrap">
 					<table>
 						<thead>
@@ -139,9 +145,13 @@
 							{#each history as h}
 								<tr>
 									<td class="small">{new Date(h.scanned_at).toLocaleString()}</td>
-									<td>{h.version_name || '-'}</td>
-									<td class="center"><button class="link-btn" onclick={() => showHistoryPlayers(h.scanned_at)}>{h.players_online ?? '?'}/{h.players_max ?? '?'}</button></td>
-									<td class="right">{h.latency_ms ? `${h.latency_ms.toFixed(0)}ms` : '-'}</td>
+									<td>{h.version_name || '—'}</td>
+									<td class="center">
+										<button class="link-btn" onclick={() => showHistoryPlayers(h.scanned_at)}>
+											{h.players_online ?? '?'}/{h.players_max ?? '?'}
+										</button>
+									</td>
+									<td class="right">{h.latency_ms ? `${h.latency_ms.toFixed(0)}ms` : '—'}</td>
 									<td class="small muted">{fmtMotd(h.motd).slice(0, 60)}</td>
 								</tr>
 							{/each}
@@ -151,11 +161,14 @@
 			</div>
 		{/if}
 
+		<!-- History players popup -->
 		{#if historyPlayers}
-			<div class="history-players-popup">
-				<div class="section-label">
+			<div class="card popup">
+				<div class="section-label popup-header">
 					Players at {new Date(historyPlayers.scanned_at).toLocaleString()}
-					<button class="link-btn" onclick={() => historyPlayers = null}>✕</button>
+					<button class="icon-btn" onclick={() => historyPlayers = null} aria-label="Close">
+						<span class="material-symbols-outlined">close</span>
+					</button>
 				</div>
 				<div class="players-grid">
 					{#each historyPlayers.players as p}
@@ -170,82 +183,100 @@
 			</div>
 		{/if}
 	{:else}
-		<div class="not-found">
+		<div class="card not-found">
+			<span class="material-symbols-outlined">dns_off</span>
 			<h2>Server not found</h2>
-			<p>No data for IP <code>{ip()}</code> in the database.</p>
-			<button class="btn-blue" onclick={rescan}>↻ Try scanning it</button>
+			<p class="muted">No data for IP <code>{ip()}</code> in the database.</p>
+			<button class="btn btn-outline" onclick={rescan}>Try scanning it</button>
 		</div>
 	{/if}
 </div>
 
 <style>
+	.container { max-width:1000px; margin:0 auto; padding:24px; height:100vh; overflow-y:auto; }
 	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
 	.small { font-size:12px !important; }
+	.muted { color:#7a7a7a; }
 
-	.container { max-width:1000px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
-	.back-link { display:inline-block; margin-bottom:16px; font-size:14px; color:#8b949e; }
-	.back-link:hover { color:#58a6ff; }
-
-	.server-header {
-		display:flex; justify-content:space-between; align-items:center;
-		padding:16px; background:#161b22; border:1px solid #30363d;
-		border-radius:8px; margin-bottom:16px;
+	.back-link {
+		display:inline-flex; align-items:center; gap:4px;
+		margin-bottom:16px; font-size:13.5px; color:#9a9a9a; transition:color .12s;
 	}
-	.ip-section { display:flex; align-items:center; gap:12px; }
-	.server-icon-large { width:48px; height:48px; border-radius:6px; image-rendering:pixelated; }
-	h1 { font-size:22px; }
-	.subtitle { font-size:13px; color:#8b949e; margin-top:2px; }
-	.header-actions { display:flex; gap:6px; }
+	.back-link:hover { color:#fff; }
+	.back-link .material-symbols-outlined { font-size:16px; }
 
-	.btn-blue { padding:6px 14px; background:#238636; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
-	.btn-blue:hover { background:#2ea043; }
-	.btn-danger { padding:6px 14px; background:#da3633; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
-	.btn-danger:hover { background:#f85149; }
+	.card { background:#101010; border:1px solid #2a2a2a; border-radius:10px; padding:16px; margin-bottom:16px; }
 
-	.info-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; margin-bottom:16px; }
-	.info-card {
-		padding:12px; background:#0d1117; border:1px solid #21262d;
-		border-radius:6px; text-align:center;
+	.btn {
+		display:inline-flex; align-items:center; gap:6px;
+		padding:8px 14px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer;
 	}
-	.card-label { font-size:11px; color:#8b949e; text-transform:uppercase; margin-bottom:4px; }
-	.card-value { font-size:18px; font-weight:600; }
+	.btn .material-symbols-outlined { font-size:17px; }
+	.btn-outline { background:transparent; border:1px solid #3a3a3a; color:#d4d4d4; }
+	.btn-outline:hover { border-color:#888; background:#161616; }
+	.btn-outline.danger:hover { border-color:#b55; color:#f66; }
+	.btn-outline.danger:hover .material-symbols-outlined { color:#f66; }
 
-	.motd-box { padding:12px 16px; background:#0d1117; border:1px solid #21262d; border-radius:6px; margin-bottom:16px; }
-	.motd-text { font-size:15px; line-height:1.5; }
-	.section-label { font-size:13px; font-weight:600; color:#8b949e; margin-bottom:8px; }
+	.header { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+	.header-left { display:flex; align-items:center; gap:14px; }
+	.server-icon { width:48px; height:48px; border-radius:8px; image-rendering:pixelated; flex-shrink:0; }
+	h1 { font-size:20px; }
+	.ip-btn {
+		background:none; border:none; padding:2px 6px; border-radius:5px;
+		font-family:inherit; font-size:inherit; font-weight:700; color:#f5f5f5; cursor:pointer;
+	}
+	.ip-btn:hover { background:#1c1c1c; }
+	.port { color:#7a7a7a; font-weight:400; font-size:14px; }
+	.subtitle { font-size:13px; color:#9a9a9a; margin-top:3px; }
+	.external-links { display:flex; gap:6px; margin-top:8px; }
+	.ext-link {
+		font-size:11.5px; padding:3px 10px; background:#0a0a0a; border:1px solid #2a2a2a;
+		border-radius:6px; color:#9a9a9a; transition:border-color .12s, color .12s;
+	}
+	.ext-link:hover { border-color:#888; color:#fff; }
+	.header-actions { display:flex; gap:8px; }
+
+	.info-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin-bottom:16px; }
+	.info-card { background:#101010; border:1px solid #2a2a2a; border-radius:10px; padding:14px; text-align:center; }
+	.card-label { font-size:10.5px; text-transform:uppercase; letter-spacing:0.6px; color:#7a7a7a; margin-bottom:6px; }
+	.card-value { font-size:17px; font-weight:600; }
+
+	.section-label { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:0.6px; color:#9a9a9a; margin-bottom:10px; }
 	.section { margin-bottom:16px; }
+	.motd-text { font-size:14.5px; line-height:1.6; }
 
-	.players-grid { display:flex; flex-wrap:wrap; gap:6px; }
+	.players-grid { display:flex; flex-wrap:wrap; gap:8px; }
 	.player-badge {
-		display:flex; align-items:center; gap:4px;
-		padding:4px 10px; background:#0d1117; border:1px solid #21262d;
-		border-radius:20px; font-size:12px; color:#c9d1d9;
+		display:flex; align-items:center; gap:6px;
+		padding:5px 12px; background:#0a0a0a; border:1px solid #2a2a2a; border-radius:999px;
+		font-size:12.5px; color:#d4d4d4; transition:border-color .12s;
 	}
-	.player-badge:hover { border-color:#58a6ff; text-decoration:none; }
-	.player-avatar { width:20px; height:20px; border-radius:3px; }
+	.player-badge:hover { border-color:#888; }
+	.player-avatar { width:20px; height:20px; border-radius:4px; }
 
-	.table-wrap { overflow-x:auto; border:1px solid #30363d; border-radius:6px; }
+	.table-wrap { overflow-x:auto; border:1px solid #2a2a2a; border-radius:10px; }
 	table { width:100%; border-collapse:collapse; font-size:13px; }
-	thead th { padding:8px 10px; text-align:left; background:#161b22; border-bottom:1px solid #30363d; font-weight:600; }
-	tbody td { padding:8px 10px; border-top:1px solid #21262d; vertical-align:middle; }
-	tbody tr:hover { background:#1c2333; }
+	thead th { padding:10px 12px; text-align:left; background:#161616; border-bottom:1px solid #2a2a2a; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; color:#9a9a9a; font-weight:500; }
+	tbody td { padding:9px 12px; border-top:1px solid #1c1c1c; vertical-align:middle; }
+	tbody tr:hover { background:#151515; }
 	.center { text-align:center; }
 	.right { text-align:right; }
-	.muted { color:#8b949e; }
 
-	.not-found { text-align:center; padding:60px 20px; }
-	.not-found h2 { margin-bottom:8px; }
-	.not-found code { font-family:monospace; background:#21262d; padding:2px 6px; border-radius:3px; }
-	.not-found .btn-blue { margin-top:16px; }
-.link-btn { background:none; border:none; color:#58a6ff; cursor:pointer; padding:0; font:inherit; text-decoration:underline; }
-.link-btn:hover { color:#79c0ff; }
-.history-players-popup { margin-top:12px; padding:12px; background:#0d1117; border:1px solid #30363d; border-radius:6px; }
-.history-players-popup .section-label { display:flex; justify-content:space-between; align-items:center; }
-.ip-copy { font-size:inherit; font-family:inherit; color:#e6edf3; text-decoration:none; padding:2px 6px; border-radius:4px; }
-.ip-copy:hover { background:#21262d; color:#58a6ff; text-decoration:none; }
-.ip-copy:active { background:#30363d; }
-.port { color:#8b949e; font-weight:400; font-size:14px; }
-.external-links { display:flex; gap:8px; margin-top:6px; }
-.ext-link { font-size:12px; padding:2px 8px; background:#0d1117; border:1px solid #21262d; border-radius:4px; color:#8b949e; }
-.ext-link:hover { border-color:#58a6ff; color:#58a6ff; text-decoration:none; }
+	.link-btn { background:none; border:none; color:#f5f5f5; cursor:pointer; font:inherit; padding:0; text-decoration:underline; text-underline-offset:2px; }
+	.link-btn:hover { color:#fff; }
+
+	.popup { border-color:#555; }
+	.popup-header { display:flex; justify-content:space-between; align-items:center; }
+	.icon-btn {
+		display:inline-flex; align-items:center; justify-content:center;
+		width:26px; height:26px; border-radius:6px; border:none;
+		background:transparent; color:#9a9a9a; cursor:pointer;
+	}
+	.icon-btn:hover { background:#2a2a2a; color:#fff; }
+	.icon-btn .material-symbols-outlined { font-size:16px; }
+
+	.not-found { display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; padding:60px 20px; }
+	.not-found .material-symbols-outlined { font-size:40px; color:#555; }
+	.not-found h2 { font-size:18px; }
+	.not-found code { font-family:monospace; background:#1c1c1c; padding:2px 8px; border-radius:5px; font-size:12px; }
 </style>

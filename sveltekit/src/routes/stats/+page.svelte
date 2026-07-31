@@ -1,66 +1,70 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	let { data } = $props();
+	let stats = $state<any>(null);
+	let error = $state('');
 
-	let stats = $state(data.stats);
-	let error = $state(data.error ?? '');
-
-	// If SSR didn't have data (e.g. client-side navigation), fetch it now
-	onMount(() => {
-		if (!stats && !error) {
-			fetch('/api/stats')
-				.then(r => r.ok ? r.json() : Promise.reject())
-				.then(d => stats = d)
-				.catch(() => error = 'Failed to load stats');
-		}
+	onMount(async () => {
+		try {
+			const r = await fetch('/api/stats');
+			if (r.ok) stats = await r.json();
+			else error = 'Failed to load stats';
+		} catch { error = 'Network error'; }
 	});
 </script>
 
 <svelte:head><title>Stats | MC Scanner</title></svelte:head>
 
 <div class="container">
-	<a href="/" class="back-link">← Back to scan</a>
-	<h1>Database Stats</h1>
+	<h1 class="page-title">Database stats</h1>
 
 	{#if error}
-		<p class="error">{error}</p>
+		<div class="card error-card"><span class="material-symbols-outlined">error</span> {error}</div>
 	{/if}
 
 	{#if stats}
-		<div class="stat-grid">
+		<div class="grid">
 			{#each Object.entries(stats.tables) as [name, info]}
-				<div class="stat-card">
+				<div class="card stat-card">
+					<div class="stat-icon"><span class="material-symbols-outlined">table_rows</span></div>
 					<div class="stat-name">{name}</div>
-					<div class="stat-rows">{info.rows.toLocaleString()} rows</div>
+					<div class="stat-rows">{info.rows.toLocaleString()}</div>
 					<div class="stat-size">{info.size}</div>
 				</div>
 			{/each}
-			<div class="stat-card total">
+			<div class="card stat-card total">
+				<div class="stat-icon"><span class="material-symbols-outlined">database</span></div>
 				<div class="stat-name">Total DB</div>
-				<div class="stat-size large">{stats.total_db_size}</div>
+				<div class="stat-rows">{stats.total_db_size}</div>
+				<div class="stat-size">database size</div>
 			</div>
 		</div>
 	{:else if !error}
-		<p class="muted">Loading...</p>
+		<div class="loading"><span class="spinner"></span> Loading…</div>
 	{/if}
 </div>
 
 <style>
-	.container { max-width:700px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
-	.back-link { color:#58a6ff; text-decoration:none; font-size:14px; display:inline-block; margin-bottom:16px; }
-	.back-link:hover { text-decoration:underline; }
-	h1 { font-size:20px; font-weight:600; margin-bottom:20px; }
-	.error { color:#f85149; }
-	.muted { color:#8b949e; }
-	.stat-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px; }
-	.stat-card {
-		padding:16px; background:#0d1117; border:1px solid #21262d; border-radius:8px;
-		text-align:center;
+	.container { max-width:900px; margin:0 auto; padding:24px; height:100vh; overflow-y:auto; }
+	.page-title { font-size:18px; font-weight:600; margin-bottom:20px; }
+	.card {
+		background:#101010; border:1px solid #2a2a2a; border-radius:10px;
+		padding:20px; display:flex; flex-direction:column; gap:6px;
 	}
-	.stat-card.total { border-color:#58a6ff; }
-	.stat-name { font-size:12px; font-weight:600; color:#8b949e; text-transform:uppercase; margin-bottom:8px; }
-	.stat-rows { font-size:24px; font-weight:700; margin-bottom:4px; }
-	.stat-size { font-size:13px; color:#8b949e; }
-	.stat-size.large { font-size:18px; color:#58a6ff; font-weight:600; }
+	.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:14px; }
+	.stat-card { align-items:flex-start; }
+	.stat-card.total { border-color:#555; }
+	.stat-icon { color:#9a9a9a; }
+	.stat-icon .material-symbols-outlined { font-size:22px; }
+	.stat-name { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.8px; color:#9a9a9a; }
+	.stat-rows { font-size:26px; font-weight:700; }
+	.stat-size { font-size:12px; color:#7a7a7a; }
+	.error-card { flex-direction:row; align-items:center; gap:10px; color:#f66; }
+	.error-card .material-symbols-outlined { font-size:20px; }
+	.loading { display:flex; align-items:center; gap:12px; color:#9a9a9a; padding:40px; justify-content:center; }
+	.spinner {
+		width:16px; height:16px; border:2px solid #2a2a2a; border-top-color:#fff;
+		border-radius:50%; animation:spin .8s linear infinite;
+	}
+	@keyframes spin { to { transform:rotate(360deg); } }
 </style>

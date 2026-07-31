@@ -2,15 +2,16 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
+	import Pagination from '$lib/components/Pagination.svelte';
 
 	let { data }: { data: import('./$types.js').PageData } = $props();
 
-	// Read current state from URL params (reactive via $page)
+	// URL is the source of truth for view state
 	let currentPage = $derived(Number($page.url.searchParams.get('page') || '1'));
 	let currentSort = $derived($page.url.searchParams.get('sort') || 'last_seen');
 	let currentDir = $derived($page.url.searchParams.get('dir') || 'desc');
 
-	// Filter inputs: local editable state, committed to URL on submit
+	// Editable inputs, committed to URL on submit
 	let searchInput = $state($page.url.searchParams.get('q') || '');
 	let withinInput = $state($page.url.searchParams.get('within') || '');
 	let versionInput = $state($page.url.searchParams.get('version') || '');
@@ -24,21 +25,17 @@
 		pmaxInput = $page.url.searchParams.get('pmax') || '';
 	});
 
-	// Data from load function
-	let servers = $derived(data.servers);
-	let total = $derived(data.total);
-	let totalPages = $derived(data.total_pages);
+	const servers = $derived(data.servers);
+	const total = $derived(data.total);
+	const totalPages = $derived(data.total_pages);
 
-	// Status (polled)
+	// Scanner status (polled)
 	let is_running = $state(data.status.is_running);
 	let scan_rate = $state(data.status.scan_rate);
 	let servers_scanned = $state(data.status.servers_scanned);
 	let discovered = $state(data.status.discovered);
 	let hosts_found = $state(data.status.hosts_found ?? 0);
 	let rate_input = $state(String(scan_rate));
-
-	// Page-jump input
-	let jumpInput = $state('');
 
 	function urlWith(overrides: Record<string, string | number | null>): string {
 		const p = new URLSearchParams($page.url.searchParams);
@@ -49,30 +46,36 @@
 		return '?' + p.toString();
 	}
 
+	const go = (url: string) => goto(url, { replaceState: true, keepFocus: true });
+
 	function sortBy(col: string) {
 		const newDir = currentSort === col && currentDir === 'desc' ? 'asc' : 'desc';
-		goto(urlWith({ sort: col, dir: newDir, page: 1 }), { replaceState: true, keepFocus: true });
+		go(urlWith({ sort: col, dir: newDir, page: 1 }));
 	}
 
 	function sortArrow(col: string): string {
 		if (currentSort !== col) return '';
-		return currentDir === 'asc' ? ' ▲' : ' ▼';
+		return currentDir === 'asc' ? ' ↑' : ' ↓';
 	}
 
-	function handleSearch() {
-		goto(urlWith({
+	function applyFilters() {
+		go(urlWith({
 			q: searchInput || null,
 			within: withinInput || null,
 			version: versionInput || null,
 			pmin: pminInput || null,
 			pmax: pmaxInput || null,
 			page: 1
-		}), { replaceState: true, keepFocus: true });
+		}));
 	}
 
 	function clearFilters() {
 		searchInput = ''; withinInput = ''; versionInput = ''; pminInput = ''; pmaxInput = '';
-		goto(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, page: 1 }), { replaceState: true, keepFocus: true });
+		go(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, page: 1 }));
+	}
+
+	function goToPage(p: number) {
+		go(urlWith({ page: p }));
 	}
 
 	let copied = $state(false);
@@ -83,18 +86,6 @@
 			copied = true;
 			setTimeout(() => copied = false, 1500);
 		} catch {}
-	}
-
-	function goToPage(p: number) {
-		if (p < 1) p = 1;
-		if (p > totalPages) p = totalPages;
-		goto(urlWith({ page: p }), { replaceState: true, keepFocus: true });
-	}
-
-	function jumpToPage() {
-		const p = parseInt(jumpInput);
-		if (!isNaN(p)) goToPage(p);
-		jumpInput = '';
 	}
 
 	async function sendCommand(cmd: string) {
@@ -169,205 +160,237 @@
 		if (!m) return '-';
 		return m.replace(/[§&][0-9a-fk-or]/gi, '').replace(/<[^>]+>/g, '').slice(0, 80);
 	}
+
+	const columns = [
+		{ key: 'ip', label: 'Server' },
+		{ key: 'port', label: 'Port' },
+		{ key: 'version_name', label: 'Version' },
+		{ key: 'protocol', label: 'Protocol' },
+		{ key: 'players_online', label: 'Players' },
+		{ key: 'latency_ms', label: 'Latency' },
+		{ key: 'first_seen', label: 'First Seen' },
+		{ key: 'last_seen', label: 'Last Seen' }
+	];
 </script>
 
-<svelte:head><title>MC Scanner</title></svelte:head>
+<svelte:head><title>Servers | MC Scanner</title></svelte:head>
 
 <div class="container">
-	<h1>🌍 MC Server Scanner</h1>
 
-	<!-- Scanner Controls -->
-	<div class="controls">
+	<!-- Scan controls -->
+	<section class="card control-bar">
 		<div class="control-group">
-			<button class="btn-toggle" class:btn-stop={is_running} class:btn-start={!is_running} onclick={toggleScan}>
-				{is_running ? '⏹ Stop' : '▶ Start'}
+			<button class="btn" class:btn-solid={!is_running} class:btn-danger-solid={is_running} onclick={toggleScan}>
+				<span class="material-symbols-outlined">{is_running ? 'stop' : 'play_arrow'}</span>
+				{is_running ? 'Stop' : 'Start'}
 			</button>
 			<div class="rate-group">
 				<input type="number" bind:value={rate_input} min="100" max="1000000" step="1000"
-					onkeydown={e => e.key === 'Enter' && setRate()} />
-				<button class="btn-blue" onclick={setRate}>Rate</button>
+					onkeydown={(e) => e.key === 'Enter' && setRate()} />
+				<button class="btn btn-outline" onclick={setRate}>Set rate</button>
 			</div>
 		</div>
-		<div class="stats">
-			<span class="stat">
-				<span class="dot" class:dot-green={is_running} class:dot-red={!is_running}></span>
-				{is_running ? 'Scanning' : 'Idle'}
-			</span>
-			<span class="stat"><b>{scan_rate.toLocaleString()}</b> pkts/s</span>
-			<span class="stat"><b>{servers_scanned.toLocaleString()}</b> probed</span>
-			<span class="stat"><b>{discovered.toLocaleString()}</b> found</span>
-			<span class="stat"><b>{hosts_found.toLocaleString()}</b> hits</span>
-			<span class="stat"><b>{total.toLocaleString()}</b> in DB</span>
+		<div class="status-chips">
+			<span class="chip"><span class="dot" class:on={is_running}></span>{is_running ? 'Scanning' : 'Idle'}</span>
+			<span class="chip" title="Configured packet rate"><b>{scan_rate.toLocaleString()}</b> pkts/s</span>
+			<span class="chip" title="IPs that received a Minecraft protocol probe"><b>{servers_scanned.toLocaleString()}</b> probed</span>
+			<span class="chip" title="IPs that responded to the handshake"><b>{discovered.toLocaleString()}</b> found</span>
+			<span class="chip" title="IPs that sent a SYN-ACK (port open)"><b>{hosts_found.toLocaleString()}</b> hits</span>
+			<span class="chip" title="Total in database"><b>{total.toLocaleString()}</b> in DB</span>
 		</div>
-	</div>
+	</section>
 
-	<!-- Search & Actions -->
-	<div class="toolbar">
-		<input type="text" placeholder="Search IP, version, or MOTD..." bind:value={searchInput}
-			onkeydown={e => e.key === 'Enter' && handleSearch()} />
-		<button class="btn-blue" onclick={handleSearch}>Search</button>
-	</div>
-	<div class="toolbar filters">
-		<input type="number" placeholder="Last seen ≤ min" bind:value={withinInput} min="1"
-			onkeydown={e => e.key === 'Enter' && handleSearch()} title="Only servers scanned within this many minutes" />
-		<input type="text" placeholder="Version contains" bind:value={versionInput}
-			onkeydown={e => e.key === 'Enter' && handleSearch()} />
-		<input type="number" placeholder="Players ≥" bind:value={pminInput} min="0"
-			onkeydown={e => e.key === 'Enter' && handleSearch()} />
-		<input type="number" placeholder="Players ≤" bind:value={pmaxInput} min="0"
-			onkeydown={e => e.key === 'Enter' && handleSearch()} />
-		<button class="btn-blue" onclick={handleSearch}>Apply</button>
-		<button class="btn-danger" onclick={clearFilters}>✕ Clear</button>
-		<button class="btn-blue" onclick={copyServers} title="Copy current page of servers to clipboard">
-			{copied ? '✓ Copied!' : '📋 Copy'}
-		</button>
-		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
-		<a href="/stats" class="btn-blue thin">📊 Stats</a>
-		<a href="/players" class="btn-blue thin">🎮 Players</a>
-	</div>
+	<!-- Filters -->
+	<section class="card filter-bar">
+		<div class="filter-row">
+			<input type="text" placeholder="Search IP, version, or MOTD…" bind:value={searchInput}
+				onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
+			<button class="btn btn-solid" onclick={applyFilters}>Search</button>
+		</div>
+		<div class="filter-row">
+			<div class="field">
+				<label for="f-within">Last seen ≤</label>
+				<input id="f-within" type="number" placeholder="min" bind:value={withinInput} min="1"
+					onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
+			</div>
+			<div class="field">
+				<label for="f-version">Version</label>
+				<input id="f-version" type="text" placeholder="contains…" bind:value={versionInput}
+					onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
+			</div>
+			<div class="field">
+				<label for="f-pmin">Players ≥</label>
+				<input id="f-pmin" type="number" placeholder="min" bind:value={pminInput} min="0"
+					onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
+			</div>
+			<div class="field">
+				<label for="f-pmax">Players ≤</label>
+				<input id="f-pmax" type="number" placeholder="max" bind:value={pmaxInput} min="0"
+					onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
+			</div>
+			<button class="btn btn-outline" onclick={applyFilters}>Apply</button>
+			<button class="btn btn-ghost" onclick={clearFilters} title="Clear all filters">
+				<span class="material-symbols-outlined">filter_alt_off</span>
+			</button>
+		</div>
+		<div class="filter-row actions">
+			<button class="btn btn-outline" onclick={copyServers} title="Copy this page's servers">
+				<span class="material-symbols-outlined">{copied ? 'check' : 'content_copy'}</span>
+				{copied ? 'Copied' : 'Copy page'}
+			</button>
+			<button class="btn btn-ghost danger" onclick={clearAll} title="Delete all servers">
+				<span class="material-symbols-outlined">delete_sweep</span>
+				Clear all
+			</button>
+		</div>
+	</section>
 
-	<!-- Server Table -->
-	<div class="table-wrap">
-		<table>
-			<thead>
-				<tr>
-					<th onclick={() => sortBy('ip')}>Server{sortArrow('ip')}</th>
-					<th onclick={() => sortBy('port')}>Port{sortArrow('port')}</th>
-					<th onclick={() => sortBy('version_name')}>Version{sortArrow('version_name')}</th>
-					<th onclick={() => sortBy('protocol')}>Protocol{sortArrow('protocol')}</th>
-					<th onclick={() => sortBy('players_online')}>Players{sortArrow('players_online')}</th>
-					<th onclick={() => sortBy('latency_ms')}>Latency{sortArrow('latency_ms')}</th>
-					<th onclick={() => sortBy('first_seen')}>First Seen{sortArrow('first_seen')}</th>
-					<th onclick={() => sortBy('last_seen')}>Last Seen{sortArrow('last_seen')}</th>
-					<th>Actions</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each servers as s}
+	<!-- Server table -->
+	<section class="card table-card">
+		<div class="table-wrap">
+			<table>
+				<thead>
 					<tr>
-						<td>
-							<a href="/server/{s.ip}" class="server-link">
-								{#if s.icon}
-									<img src={s.icon} alt="" class="server-icon" />
-								{/if}
-								<span class="mono">{s.ip}</span>
-							</a>
-							{#if s.motd}
-								<div class="motd-line">{fmtMotd(s.motd)}</div>
-							{/if}
-						</td>
-						<td class="center">{s.port ?? 25565}</td>
-						<td>{s.version_name || '-'}</td>
-						<td class="center">{s.protocol ?? '-'}</td>
-						<td class="center">{s.players_online ?? '?'}/{s.players_max ?? '?'}</td>
-						<td class="right">{s.latency_ms ? `${s.latency_ms.toFixed(0)}ms` : '-'}</td>
-						<td class="right small muted">{new Date(s.first_seen).toLocaleString()}</td>
-						<td class="right small muted">{new Date(s.last_seen).toLocaleString()}</td>
-						<td class="actions">
-							<button class="btn-sm btn-blue" onclick={() => rescanServer(s.ip)} title="Rescan">↻</button>
-							<button class="btn-sm btn-danger" onclick={() => deleteServer(s.ip)} title="Delete">✕</button>
-						</td>
+						{#each columns as c}
+							<th onclick={() => sortBy(c.key)}>
+								{c.label}{sortArrow(c.key)}
+							</th>
+						{/each}
+						<th class="actions-col">Actions</th>
 					</tr>
-				{/each}
-				{#if servers.length === 0}
-					<tr><td colspan="9" class="empty">No servers found.</td></tr>
-				{/if}
-			</tbody>
-		</table>
-	</div>
-
-	<!-- Pagination -->
-	{#if totalPages > 1}
-		<div class="pagination">
-			<button class="page-link" onclick={() => goToPage(1)} disabled={currentPage <= 1}>««</button>
-			<button class="page-link" onclick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>«</button>
-
-			<span class="page-info">
-				Page
-				<input type="number" class="page-jump" bind:value={jumpInput}
-					onkeydown={e => e.key === 'Enter' && jumpToPage()}
-					placeholder="{currentPage}" min="1" max={totalPages} />
-				of {totalPages}
-				<span class="page-total">({total} servers)</span>
-			</span>
-
-			<button class="page-link" onclick={() => goToPage(currentPage + 1)} disabled={currentPage >= totalPages}>»</button>
-			<button class="page-link" onclick={() => goToPage(totalPages)} disabled={currentPage >= totalPages}>»»</button>
+				</thead>
+				<tbody>
+					{#each servers as s}
+						<tr>
+							<td>
+								<a href="/server/{s.ip}" class="server-link">
+									{#if s.icon}
+										<img src={s.icon} alt="" class="server-icon" />
+									{/if}
+									<span class="mono">{s.ip}</span>
+								</a>
+								{#if s.motd}
+									<div class="motd-line">{fmtMotd(s.motd)}</div>
+								{/if}
+							</td>
+							<td class="center">{s.port ?? 25565}</td>
+							<td>{s.version_name || '—'}</td>
+							<td class="center">{s.protocol ?? '—'}</td>
+							<td class="center">{s.players_online ?? '?'}/{s.players_max ?? '?'}</td>
+							<td class="right">{s.latency_ms ? `${s.latency_ms.toFixed(0)}ms` : '—'}</td>
+							<td class="right muted small">{new Date(s.first_seen).toLocaleString()}</td>
+							<td class="right muted small">{new Date(s.last_seen).toLocaleString()}</td>
+							<td class="actions">
+								<button class="icon-btn" onclick={() => rescanServer(s.ip)} title="Rescan">
+									<span class="material-symbols-outlined">refresh</span>
+								</button>
+								<button class="icon-btn danger" onclick={() => deleteServer(s.ip)} title="Delete">
+									<span class="material-symbols-outlined">delete</span>
+								</button>
+							</td>
+						</tr>
+					{/each}
+					{#if servers.length === 0}
+						<tr><td colspan={columns.length + 1} class="empty">No servers match.</td></tr>
+					{/if}
+				</tbody>
+			</table>
 		</div>
-	{/if}
+	</section>
+
+	<Pagination {page} {totalPages} {total} go={goToPage} />
 </div>
 
 <style>
-	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
-	.container { max-width:1400px; margin:0 auto; padding:20px; height:100vh; overflow-y:auto; }
-	h1 { font-size:24px; margin-bottom:12px; }
+	.container { max-width:1400px; margin:0 auto; padding:24px; display:flex; flex-direction:column; gap:16px; }
 
-	.controls {
-		display:flex; align-items:center; gap:16px; flex-wrap:wrap;
-		padding:12px 16px; background:#161b22; border:1px solid #30363d;
-		border-radius:8px; margin-bottom:16px;
+	.card {
+		background:#101010; border:1px solid #2a2a2a; border-radius:10px;
+		padding:16px; display:flex; flex-direction:column; gap:12px;
 	}
-	.control-group { display:flex; gap:8px; align-items:center; }
-	.rate-group { display:flex; gap:4px; align-items:center; }
-	.rate-group input { width:100px; padding:5px 8px; border:1px solid #30363d; border-radius:4px; background:#0d1117; color:#c9d1d9; font-size:13px; }
-	.stats { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; }
-	.stat { display:flex; align-items:center; gap:4px; }
-	.dot { width:8px; height:8px; border-radius:50%; }
-	.dot-green { background:#2ecc71; }
-	.dot-red { background:#e74c3c; }
 
-	.btn-blue { padding:5px 12px; background:#238636; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
-	.btn-blue:hover { background:#2ea043; }
-	.btn-danger { padding:5px 12px; background:#da3633; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:13px; }
-	.btn-danger:hover { background:#f85149; }
-	.btn-sm { padding:3px 8px; font-size:13px; border-radius:3px; cursor:pointer; border:none; color:#fff; }
-	.btn-sm.btn-blue { background:#1f6feb; }
-	.btn-sm.btn-blue:hover { background:#388bfd; }
-	.btn-sm.btn-danger { background:#da3633; }
-	.btn-sm.btn-danger:hover { background:#f85149; }
-	.btn-sm:disabled { opacity:0.4; cursor:default; }
+	/* Buttons */
+	.btn {
+		display:inline-flex; align-items:center; gap:6px;
+		padding:8px 16px; border-radius:8px; border:1px solid transparent;
+		font-size:13.5px; font-weight:500; cursor:pointer;
+		transition:background .12s, color .12s, border-color .12s; white-space:nowrap;
+	}
+	.btn .material-symbols-outlined { font-size:18px; }
+	.btn-solid { background:#fff; color:#0a0a0a; }
+	.btn-solid:hover { background:#e8e8e8; }
+	.btn-danger-solid { background:#0a0a0a; color:#fff; border-color:#555; }
+	.btn-danger-solid:hover { background:#1c1c1c; }
+	.btn-outline { background:transparent; border-color:#3a3a3a; color:#d4d4d4; }
+	.btn-outline:hover { border-color:#888; background:#161616; }
+	.btn-ghost { background:transparent; border-color:transparent; color:#9a9a9a; }
+	.btn-ghost:hover { background:#1c1c1c; color:#fff; }
+	.btn-ghost.danger:hover { color:#fff; }
+	.btn-ghost.danger .material-symbols-outlined { color:#b55; }
+	.btn-ghost.danger:hover .material-symbols-outlined { color:#f66; }
 
-	.btn-toggle { padding:6px 20px; border:none; border-radius:4px; cursor:pointer; font-weight:600; font-size:13px; color:#fff; }
-	.btn-stop { background:#da3633; }
-	.btn-stop:hover { background:#f85149; }
-	.btn-start { background:#238636; }
-	.btn-start:hover { background:#2ea043; }
+	.control-bar { flex-direction:row; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+	.control-group { display:flex; gap:12px; align-items:center; }
+	.rate-group { display:flex; gap:6px; align-items:center; }
+	.rate-group input {
+		width:110px; padding:7px 10px; background:#0a0a0a; border:1px solid #2a2a2a;
+		border-radius:8px; color:#f5f5f5; font-size:13.5px;
+	}
+	.rate-group input:focus { border-color:#888; outline:none; }
 
-	.toolbar { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
-	.toolbar input { flex:1; min-width:200px; padding:8px 12px; border:1px solid #30363d; border-radius:6px; background:#0d1117; color:#c9d1d9; font-size:14px; }
-	.toolbar.filters { margin-top:-4px; }
-	.toolbar.filters input { flex:0 1 150px; min-width:120px; padding:6px 10px; font-size:13px; }
+	.status-chips { display:flex; gap:8px; flex-wrap:wrap; }
+	.chip {
+		display:inline-flex; align-items:center; gap:6px;
+		padding:5px 11px; background:#161616; border:1px solid #2a2a2a; border-radius:999px;
+		font-size:12.5px; color:#9a9a9a;
+	}
+	.chip b { color:#f5f5f5; font-weight:600; }
+	.dot { width:7px; height:7px; border-radius:50%; background:#555; }
+	.dot.on { background:#fff; box-shadow:0 0 6px rgba(255,255,255,0.6); }
 
-	.table-wrap { overflow-x:auto; overflow-y:hidden; border:1px solid #30363d; border-radius:8px; }
+	.filter-bar { gap:10px; }
+	.filter-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+	.filter-row input[type="text"] { flex:1; min-width:220px; }
+	.filter-row input, .field input {
+		padding:8px 12px; background:#0a0a0a; border:1px solid #2a2a2a;
+		border-radius:8px; color:#f5f5f5; font-size:13.5px;
+	}
+	.filter-row input:focus, .field input:focus { border-color:#888; outline:none; }
+	.field { display:flex; align-items:center; gap:8px; }
+	.field label { font-size:12.5px; color:#9a9a9a; white-space:nowrap; }
+	.field input { width:90px; }
+	.actions { justify-content:flex-end; }
+
+	.table-card { padding:0; overflow:hidden; }
+	.table-wrap { overflow-x:auto; }
 	table { width:100%; border-collapse:collapse; font-size:13px; }
-	thead th { padding:8px 10px; text-align:left; cursor:pointer; white-space:nowrap; background:#161b22; border-bottom:1px solid #30363d; font-weight:600; user-select:none; }
-	thead th:hover { color:#58a6ff; }
-	tbody td { padding:8px 10px; border-top:1px solid #21262d; vertical-align:middle; }
-	tbody tr:hover { background:#1c2333; }
+	thead th {
+		padding:11px 12px; text-align:left; cursor:pointer; white-space:nowrap;
+		background:#161616; border-bottom:1px solid #2a2a2a;
+		font-weight:500; font-size:11.5px; text-transform:uppercase; letter-spacing:0.5px;
+		color:#9a9a9a; user-select:none; transition:color .12s;
+	}
+	thead th:hover { color:#fff; }
+	tbody td { padding:10px 12px; border-bottom:1px solid #1c1c1c; vertical-align:middle; }
+	tbody tr:last-child td { border-bottom:none; }
+	tbody tr:hover { background:#151515; }
 	.center { text-align:center; }
 	.right { text-align:right; }
-	.small { font-size:12px; }
-	.muted { color:#8b949e; }
-	.empty { padding:40px; text-align:center; color:#8b949e; }
-	.server-link { display:flex; align-items:center; gap:6px; }
-	.server-icon { width:24px; height:24px; border-radius:3px; image-rendering:pixelated; flex-shrink:0; }
-	.motd-line { font-size:11px; color:#8b949e; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:300px; }
-	.actions { white-space:nowrap; display:flex; gap:4px; justify-content:center; }
-	.actions .btn-sm { width:26px; height:26px; display:inline-flex; align-items:center; justify-content:center; }
+	.small { font-size:11.5px; }
+	.muted { color:#7a7a7a; }
+	.mono { font-family:'SF Mono','Fira Code','Cascadia Code',monospace; font-size:12.5px; }
+	.empty { padding:48px; text-align:center; color:#7a7a7a; }
+	.server-link { display:flex; align-items:center; gap:8px; }
+	.server-icon { width:22px; height:22px; border-radius:4px; image-rendering:pixelated; flex-shrink:0; }
+	.motd-line { font-size:11px; color:#7a7a7a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px; margin-top:2px; }
 
-	.pagination { display:flex; justify-content:center; gap:6px; margin-top:12px; flex-wrap:wrap; align-items:center; }
-	.page-link { padding:5px 10px; border:1px solid #30363d; border-radius:4px; color:#c9d1d9; font-size:13px; background:transparent; cursor:pointer; }
-	.page-link:hover { background:#21262d; }
-	.page-link:disabled { opacity:0.3; cursor:default; }
-	.page-link:disabled:hover { background:transparent; }
-	.page-info { padding:5px 10px; color:#8b949e; font-size:13px; display:flex; align-items:center; gap:4px; }
-	.page-jump {
-		width:50px; padding:3px 6px; border:1px solid #30363d; border-radius:4px;
-		background:#0d1117; color:#c9d1d9; font-size:13px; text-align:center;
+	.actions { white-space:nowrap; text-align:center; }
+	.icon-btn {
+		display:inline-flex; align-items:center; justify-content:center;
+		width:28px; height:28px; border-radius:6px; border:none;
+		background:transparent; color:#9a9a9a; cursor:pointer; transition:background .12s, color .12s;
 	}
-	.page-jump::-webkit-outer-spin-button,
-	.page-jump::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
-	.page-jump[type=number] { -moz-appearance:textfield; }
-	.page-jump:focus { border-color:#58a6ff; outline:none; }
-	.page-total { color:#8b949e; }
+	.icon-btn:hover { background:#2a2a2a; color:#fff; }
+	.icon-btn.danger:hover { color:#f66; }
+	.icon-btn .material-symbols-outlined { font-size:16px; }
 </style>
