@@ -261,7 +261,8 @@ pub async fn search_players(
     sqlx::query_as::<_, PlayerSearchResult>(
         "SELECT ps.player_name, ps.player_uuid, MAX(ps.scanned_at) AS last_seen, COUNT(DISTINCT ps.server_id) AS server_count \
          FROM player_samples ps \
-         WHERE ps.player_name ILIKE $1 OR ps.player_uuid ILIKE $1 \
+         WHERE (ps.player_name ILIKE $1 OR ps.player_uuid ILIKE $1) \
+           AND ps.player_uuid <> '00000000-0000-0000-0000-000000000000' \
          GROUP BY ps.player_name, ps.player_uuid \
          ORDER BY last_seen DESC \
          LIMIT $2 OFFSET $3"
