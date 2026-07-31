@@ -25,6 +25,10 @@
 			fetch('/api/stats').then((res) => res.ok && res.json().then((d) => (stats = d)));
 		}
 	}
+
+	async function copyText(t: string) {
+		await navigator.clipboard.writeText(t);
+	}
 </script>
 
 <svelte:head><title>Stats | MC Scanner</title></svelte:head>
@@ -53,6 +57,27 @@
 				<div class="stat-size">database size</div>
 			</div>
 		</div>
+
+		<!-- Export API reference -->
+		<section class="card api-ref">
+			<div class="api-title"><span class="material-symbols-outlined">download</span> Export API</div>
+			<div class="api-rows">
+				<div class="api-row">
+					<code class="mono">GET /api/servers/export</code>
+					<span class="api-desc">all servers as JSON</span>
+					<button class="copy-btn" onclick={() => copyText('/api/servers/export')} title="Copy URL">
+						<span class="material-symbols-outlined">content_copy</span>
+					</button>
+				</div>
+				<div class="api-row">
+					<code class="mono">GET /api/servers/export?q=csv</code>
+					<span class="api-desc">all servers as CSV (ip, port, version, motd, players, latency, timestamps)</span>
+					<button class="copy-btn" onclick={() => copyText('/api/servers/export?q=csv')} title="Copy URL">
+						<span class="material-symbols-outlined">content_copy</span>
+					</button>
+				</div>
+			</div>
+		</section>
 
 		<!-- Danger zone -->
 		<section class="danger-zone">
@@ -90,6 +115,25 @@
 	.stat-size { font-size:12px; color:#7a7a7a; }
 	.error-card { flex-direction:row; align-items:center; gap:10px; color:#f66; }
 	.error-card .material-symbols-outlined { font-size:20px; }
+
+	.api-ref { gap:12px; }
+	.api-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; }
+	.api-title .material-symbols-outlined { font-size:18px; color:#9a9a9a; }
+	.api-rows { display:flex; flex-direction:column; gap:8px; }
+	.api-row { display:flex; align-items:center; gap:10px; }
+	.api-row code {
+		font-family:'SF Mono','Fira Code','Cascadia Code',monospace; font-size:12.5px;
+		background:#0a0a0a; border:1px solid #2a2a2a; border-radius:6px;
+		padding:5px 10px; color:#d4d4d4; white-space:nowrap;
+	}
+	.api-desc { font-size:12px; color:#7a7a7a; flex:1; }
+	.copy-btn {
+		display:inline-flex; align-items:center; justify-content:center;
+		width:26px; height:26px; border-radius:6px; border:none;
+		background:transparent; color:#9a9a9a; cursor:pointer; flex-shrink:0;
+	}
+	.copy-btn:hover { background:#2a2a2a; color:#fff; }
+	.copy-btn .material-symbols-outlined { font-size:15px; }
 
 	.danger-zone {
 		display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
