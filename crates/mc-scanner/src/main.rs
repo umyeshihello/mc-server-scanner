@@ -73,7 +73,7 @@ async fn main() {
             if last_attempt.len() > 10_000 {
                 last_attempt.retain(|_, t| t.elapsed() < Duration::from_secs(15 * 60));
             }
-            tokio::time::sleep(Duration::from_secs(15)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
 
@@ -159,21 +159,34 @@ async fn refresh_stale_servers(
 
     if rows.is_empty() { return; }
 
-    let mut probed = 0;
+    // Collect up to 20 candidates not probed in the last 15 min.
+    let mut to_probe: Vec<(String, i32)> = Vec::new();
     for (_id, ip, port) in rows {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
         if let Some(t) = last_attempt.get(&ip) {
             if t.elapsed() < Duration::from_secs(15 * 60) { continue; }
         }
         last_attempt.insert(ip.clone(), Instant::now());
-        scanner::probe_one(pool, &ip, port as u16, &state).await;
-        probed += 1;
-        // Small delay to spread probes out
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        if probed >= 20 { break; }
+        to_probe.push((ip, port));
+        if to_probe.len() >= 20 { break; }
     }
 
-    if probed > 0 {
-        info!("Rolling refresh: probed {probed} stale servers");
+    if to_probe.is_empty() { return; }
+
+    // Probe all candidates concurrently — each probe is async and independent.
+    let probed_n = to_probe.len();
+    let mut tasks = Vec::new();
+    for (ip, port) in to_probe {
+        if state.stop_flag.load(Ordering::SeqCst) { break; }
+        let pool = pool.clone();
+        let state = state.clone();
+        tasks.push(tokio::spawn(async move {
+            scanner::probe_one(&pool, &ip, port as u16, &state).await;
+        }));
     }
+    for t in tasks {
+        let _ = t.await;
+    }
+
+    info!("Rolling refresh: probed {probed_n} stale servers");
 }
