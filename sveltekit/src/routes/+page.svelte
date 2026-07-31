@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import Pagination from '$lib/components/Pagination.svelte';
@@ -121,9 +122,20 @@
 		}
 	}
 
+	let deleting = $state(new Set<string>());
+
 	async function deleteServer(ip: string) {
-		await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
-		goToPage(currentPage);
+		if (deleting.has(ip)) return; // already deleting
+		deleting.add(ip); // triggers the fade-out transition
+		try {
+			const r = await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
+			if (!r.ok) throw new Error('delete failed');
+			goToPage(currentPage);
+			// clean up the marker once the refetch has settled
+			setTimeout(() => deleting.delete(ip), 600);
+		} catch {
+			deleting.delete(ip); // row fades back in
+		}
 	}
 
 	async function rescanServer(ip: string) {
@@ -250,8 +262,9 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each servers as s}
-						<tr>
+					{#each servers as s (s.ip)}
+						{#if !deleting.has(s.ip)}
+							<tr transition:fade={{ duration: 220 }}>
 							<td>
 								<a href="/server/{s.ip}" class="server-link">
 									{#if s.icon}
@@ -279,6 +292,7 @@
 								</button>
 							</td>
 						</tr>
+						{/if}
 					{/each}
 					{#if servers.length === 0}
 						<tr><td colspan={columns.length + 1} class="empty">No servers match.</td></tr>
