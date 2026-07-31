@@ -76,6 +76,7 @@ pub async fn list_servers(
             version: None,
             players_min: None,
             players_max: None,
+            status: None,
         },
         sort,
         dir,
@@ -97,6 +98,8 @@ pub struct ServerFilters {
     pub players_min: Option<i32>,
     /// players_online <= this value.
     pub players_max: Option<i32>,
+    /// "alive" / "dead" / None (either) based on the last-3-probes dead flag.
+    pub status: Option<String>,
 }
 
 pub async fn list_servers_filtered(
@@ -125,13 +128,21 @@ pub async fn list_servers_filtered(
     let search_pat = filters.search.as_ref().map(|q| format!("%{q}%"));
     let version_pat = filters.version.as_ref().map(|v| format!("%{v}%"));
 
+    // True when the last 3 recorded probes all failed (>=3 rows, none succeeded).
+    const DEAD_SQL: &str = "((SELECT count(*) FROM scan_history h2 WHERE h2.server_id = servers.id) >= 3 \
+        AND NOT EXISTS (SELECT 1 FROM (SELECT success FROM scan_history h3 \
+        WHERE h3.server_id = servers.id ORDER BY h3.scanned_at DESC LIMIT 3) t WHERE t.success))";
+
     // Fixed-parameter WHERE: NULLs mean "no filter", so binding is type-safe.
-    let where_clause = "\
-        WHERE ($1::text IS NULL OR ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1) \
+    // $6 is the alive/dead status filter ("alive" | "dead" | NULL).
+    let where_clause = format!(
+        "WHERE ($1::text IS NULL OR ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1) \
           AND ($2::bigint IS NULL OR last_seen >= NOW() - make_interval(mins => $2::int)) \
           AND ($3::text IS NULL OR version_name ILIKE $3) \
           AND ($4::int IS NULL OR players_online >= $4) \
-          AND ($5::int IS NULL OR players_online <= $5)";
+          AND ($5::int IS NULL OR players_online <= $5) \
+          AND ($6::text IS NULL OR ($6 = 'dead' AND {DEAD_SQL}) OR ($6 = 'alive' AND NOT {DEAD_SQL}))"
+    );
 
     let count_query = format!("SELECT COUNT(*) FROM servers {where_clause}");
     let count: (i64,) = sqlx::query_as(&count_query)
@@ -140,20 +151,16 @@ pub async fn list_servers_filtered(
         .bind(&version_pat)
         .bind(filters.players_min)
         .bind(filters.players_max)
+        .bind(&filters.status)
         .fetch_one(pool)
         .await?;
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
-
-    // True when the last 3 recorded probes all failed (>=3 rows, none succeeded).
-    const DEAD_SQL: &str = "((SELECT count(*) FROM scan_history h2 WHERE h2.server_id = servers.id) >= 3 \
-        AND NOT EXISTS (SELECT 1 FROM (SELECT success FROM scan_history h3 \
-        WHERE h3.server_id = servers.id ORDER BY h3.scanned_at DESC LIMIT 3) t WHERE t.success))";
 
     let query_str = format!(
         "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
          CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
          players_online, players_max, latency_ms, first_seen, last_seen, \
-         {DEAD_SQL} AS dead FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
+         {DEAD_SQL} AS dead FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $7 OFFSET $8"
     );
     let servers = sqlx::query_as::<_, Server>(&query_str)
         .bind(&search_pat)
@@ -161,6 +168,7 @@ pub async fn list_servers_filtered(
         .bind(&version_pat)
         .bind(filters.players_min)
         .bind(filters.players_max)
+        .bind(&filters.status)
         .bind(page_size)
         .bind(offset)
         .fetch_all(pool)

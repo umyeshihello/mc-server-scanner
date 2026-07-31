@@ -19,6 +19,7 @@
 	let currentPage = $derived(Number($page.url.searchParams.get('page') || '1'));
 	let currentSort = $derived($page.url.searchParams.get('sort') || 'last_seen');
 	let currentDir = $derived($page.url.searchParams.get('dir') || 'desc');
+	let statusFilter = $derived($page.url.searchParams.get('status') || '');
 
 	// Editable inputs, committed to URL on submit
 	let searchInput = $state($page.url.searchParams.get('q') || '');
@@ -79,7 +80,11 @@
 
 	function clearFilters() {
 		searchInput = ''; withinInput = ''; versionInput = ''; pminInput = ''; pmaxInput = '';
-		go(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, page: 1 }));
+		go(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, status: null, page: 1 }));
+	}
+
+	function setStatus(v: string) {
+		go(urlWith({ status: v || null, page: 1 }));
 	}
 
 	function goToPage(p: number) {
@@ -237,6 +242,20 @@
 				<input id="f-pmax" type="number" placeholder="max" bind:value={pmaxInput} min="0"
 					onkeydown={(e) => e.key === 'Enter' && applyFilters()} />
 			</div>
+			<div class="field">
+				<label>Status</label>
+				<div class="segmented" title="Filter by alive/dead">
+					<button class:active={!statusFilter} onclick={() => setStatus('')} title="Alive or dead">
+						<span class="material-symbols-outlined">square</span>
+					</button>
+					<button class:active={statusFilter === 'alive'} onclick={() => setStatus('alive')} title="Alive only">
+						<span class="material-symbols-outlined">check</span>
+					</button>
+					<button class:active={statusFilter === 'dead'} onclick={() => setStatus('dead')} title="Dead only">
+						<span class="material-symbols-outlined">close</span>
+					</button>
+				</div>
+			</div>
 			<button class="btn btn-outline" onclick={applyFilters}>Apply</button>
 			<button class="btn btn-ghost" onclick={clearFilters} title="Clear all filters">
 				<span class="material-symbols-outlined">filter_alt_off</span>
@@ -361,6 +380,16 @@
 	.field { display:flex; align-items:center; gap:8px; }
 	.field label { font-size:12.5px; color:#9a9a9a; white-space:nowrap; }
 	.field input { width:90px; }
+	.segmented { display:flex; border:1px solid #2a2a2a; border-radius:8px; overflow:hidden; }
+	.segmented button {
+		display:flex; align-items:center; justify-content:center;
+		width:32px; height:30px; background:transparent; border:none; color:#9a9a9a;
+		cursor:pointer; transition:background .12s, color .12s;
+	}
+	.segmented button + button { border-left:1px solid #2a2a2a; }
+	.segmented button:hover { background:#1c1c1c; color:#fff; }
+	.segmented button.active { background:#fff; color:#0a0a0a; }
+	.segmented button .material-symbols-outlined { font-size:15px; }
 	.actions { justify-content:flex-end; }
 
 	.table-card { padding:0; overflow:hidden; }

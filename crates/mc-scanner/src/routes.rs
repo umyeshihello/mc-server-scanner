@@ -27,6 +27,7 @@ pub struct ListParams {
     pub version: Option<String>,
     pub pmin: Option<i32>,
     pub pmax: Option<i32>,
+    pub status: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +118,7 @@ pub async fn list_servers(
         version: params.version.clone(),
         players_min: params.pmin,
         players_max: params.pmax,
+        status: params.status.clone(),
     };
 
     match db::list_servers_filtered(&state.pool, filters, sort, dir, page, 100).await {

@@ -26,6 +26,7 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	const version = url.searchParams.get('version') || '';
 	const pmin = url.searchParams.get('pmin') || '';
 	const pmax = url.searchParams.get('pmax') || '';
+	const statusFilter = url.searchParams.get('status') || '';
 
 	let query = `?page=${page}&sort=${sort}&dir=${dir}`;
 	if (q) query += `&q=${encodeURIComponent(q)}`;
@@ -33,6 +34,7 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	if (version) query += `&version=${encodeURIComponent(version)}`;
 	if (pmin) query += `&pmin=${pmin}`;
 	if (pmax) query += `&pmax=${pmax}`;
+	if (statusFilter) query += `&status=${statusFilter}`;
 
 	const [statusRes, serversRes] = await Promise.all([
 		fetch(`${apiBase()}/api/status`),
