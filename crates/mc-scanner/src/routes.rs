@@ -235,10 +235,10 @@ pub async fn export_servers(
     let fmt = params.q.as_deref().unwrap_or("json");
 
     if fmt == "csv" {
-        let mut csv = String::from("ip,port,version_name,protocol,motd,players_online,players_max,latency_ms,first_seen,last_seen\n");
+        let mut csv = String::from("ip,port,version_name,protocol,motd,players_online,players_max,latency_ms,first_seen,last_seen,dead\n");
         for s in &servers {
             csv.push_str(&format!(
-                "{},{},{},{},{},{},{},{},{},{}\n",
+                "{},{},{},{},{},{},{},{},{},{},{}\n",
                 s.ip, s.port,
                 s.version_name.as_deref().unwrap_or(""),
                 s.protocol.unwrap_or(0),
@@ -248,6 +248,7 @@ pub async fn export_servers(
                 s.latency_ms.map(|l| format!("{l:.1}")).unwrap_or_default(),
                 s.first_seen.format("%Y-%m-%dT%H:%M:%SZ"),
                 s.last_seen.format("%Y-%m-%dT%H:%M:%SZ"),
+                if s.dead { 1 } else { 0 },
             ));
         }
         let headers = [
