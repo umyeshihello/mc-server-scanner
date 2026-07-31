@@ -263,15 +263,18 @@ async fn probe_one_inner(
         Err(_) => return,
     };
 
-    // Known protocol first, then the most common versions, then the full sweep.
-    let protocols: Vec<i32> = match protocol_hint {
+    // Known protocol first, then the most common versions. If the hint fails
+    // (server updated/switched versions), fall through to the full sweep so no
+    // version goes undetected — the 6s deadline below bounds the worst case.
+    let mut protocols: Vec<i32> = match protocol_hint {
         Some(p) if p > 0 => vec![p, 776, 767, 763, 754, 340, 47],
-        _ => vec![776, 775, 774, 773, 772, 771, 770, 769, 768, 767,
-                  766, 765, 764, 763, 762, 761, 760, 759, 758, 757,
-                  756, 755, 754, 753, 752, 751, 736, 735, 578, 575,
-                  573, 498, 490, 485, 480, 477, 404, 401, 393, 340,
-                  338, 335, 316, 315, 210, 110, 109, 108, 107, 47],
+        _ => Vec::new(),
     };
+    protocols.extend([776, 775, 774, 773, 772, 771, 770, 769, 768, 767,
+                      766, 765, 764, 763, 762, 761, 760, 759, 758, 757,
+                      756, 755, 754, 753, 752, 751, 736, 735, 578, 575,
+                      573, 498, 490, 485, 480, 477, 404, 401, 393, 340,
+                      338, 335, 316, 315, 210, 110, 109, 108, 107, 47]);
 
     // Hard cap: don't let a hostile server stall the whole refresh batch.
     let deadline = Instant::now() + Duration::from_secs(6);
