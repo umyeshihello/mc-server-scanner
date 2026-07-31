@@ -10,9 +10,19 @@
 	let currentSort = $derived($page.url.searchParams.get('sort') || 'last_seen');
 	let currentDir = $derived($page.url.searchParams.get('dir') || 'desc');
 
-	// Search input: local editable state, committed to URL on submit
+	// Filter inputs: local editable state, committed to URL on submit
 	let searchInput = $state($page.url.searchParams.get('q') || '');
-	$effect(() => { searchInput = $page.url.searchParams.get('q') || ''; });
+	let withinInput = $state($page.url.searchParams.get('within') || '');
+	let versionInput = $state($page.url.searchParams.get('version') || '');
+	let pminInput = $state($page.url.searchParams.get('pmin') || '');
+	let pmaxInput = $state($page.url.searchParams.get('pmax') || '');
+	$effect(() => {
+		searchInput = $page.url.searchParams.get('q') || '';
+		withinInput = $page.url.searchParams.get('within') || '';
+		versionInput = $page.url.searchParams.get('version') || '';
+		pminInput = $page.url.searchParams.get('pmin') || '';
+		pmaxInput = $page.url.searchParams.get('pmax') || '';
+	});
 
 	// Data from load function
 	let servers = $derived(data.servers);
@@ -50,7 +60,19 @@
 	}
 
 	function handleSearch() {
-		goto(urlWith({ q: searchInput || null, page: 1 }), { replaceState: true, keepFocus: true });
+		goto(urlWith({
+			q: searchInput || null,
+			within: withinInput || null,
+			version: versionInput || null,
+			pmin: pminInput || null,
+			pmax: pmaxInput || null,
+			page: 1
+		}), { replaceState: true, keepFocus: true });
+	}
+
+	function clearFilters() {
+		searchInput = ''; withinInput = ''; versionInput = ''; pminInput = ''; pmaxInput = '';
+		goto(urlWith({ q: null, within: null, version: null, pmin: null, pmax: null, page: 1 }), { replaceState: true, keepFocus: true });
 	}
 
 	function goToPage(p: number) {
@@ -174,6 +196,18 @@
 		<input type="text" placeholder="Search IP, version, or MOTD..." bind:value={searchInput}
 			onkeydown={e => e.key === 'Enter' && handleSearch()} />
 		<button class="btn-blue" onclick={handleSearch}>Search</button>
+	</div>
+	<div class="toolbar filters">
+		<input type="number" placeholder="Last seen ≤ min" bind:value={withinInput} min="1"
+			onkeydown={e => e.key === 'Enter' && handleSearch()} title="Only servers scanned within this many minutes" />
+		<input type="text" placeholder="Version contains" bind:value={versionInput}
+			onkeydown={e => e.key === 'Enter' && handleSearch()} />
+		<input type="number" placeholder="Players ≥" bind:value={pminInput} min="0"
+			onkeydown={e => e.key === 'Enter' && handleSearch()} />
+		<input type="number" placeholder="Players ≤" bind:value={pmaxInput} min="0"
+			onkeydown={e => e.key === 'Enter' && handleSearch()} />
+		<button class="btn-blue" onclick={handleSearch}>Apply</button>
+		<button class="btn-danger" onclick={clearFilters}>✕ Clear</button>
 		<button class="btn-danger" onclick={clearAll}>🗑 Clear All</button>
 		<a href="/stats" class="btn-blue thin">📊 Stats</a>
 		<a href="/players" class="btn-blue thin">🎮 Players</a>
@@ -185,9 +219,12 @@
 			<thead>
 				<tr>
 					<th onclick={() => sortBy('ip')}>Server{sortArrow('ip')}</th>
+					<th onclick={() => sortBy('port')}>Port{sortArrow('port')}</th>
 					<th onclick={() => sortBy('version_name')}>Version{sortArrow('version_name')}</th>
+					<th onclick={() => sortBy('protocol')}>Protocol{sortArrow('protocol')}</th>
 					<th onclick={() => sortBy('players_online')}>Players{sortArrow('players_online')}</th>
 					<th onclick={() => sortBy('latency_ms')}>Latency{sortArrow('latency_ms')}</th>
+					<th onclick={() => sortBy('first_seen')}>First Seen{sortArrow('first_seen')}</th>
 					<th onclick={() => sortBy('last_seen')}>Last Seen{sortArrow('last_seen')}</th>
 					<th>Actions</th>
 				</tr>
@@ -200,15 +237,18 @@
 								{#if s.icon}
 									<img src={s.icon} alt="" class="server-icon" />
 								{/if}
-								<span class="mono">{s.ip}:{s.port ?? 25565}</span>
+								<span class="mono">{s.ip}</span>
 							</a>
 							{#if s.motd}
 								<div class="motd-line">{fmtMotd(s.motd)}</div>
 							{/if}
 						</td>
+						<td class="center">{s.port ?? 25565}</td>
 						<td>{s.version_name || '-'}</td>
+						<td class="center">{s.protocol ?? '-'}</td>
 						<td class="center">{s.players_online ?? '?'}/{s.players_max ?? '?'}</td>
 						<td class="right">{s.latency_ms ? `${s.latency_ms.toFixed(0)}ms` : '-'}</td>
+						<td class="right small muted">{new Date(s.first_seen).toLocaleString()}</td>
 						<td class="right small muted">{new Date(s.last_seen).toLocaleString()}</td>
 						<td class="actions">
 							<button class="btn-sm btn-blue" onclick={() => rescanServer(s.ip)} title="Rescan">↻</button>
@@ -217,7 +257,7 @@
 					</tr>
 				{/each}
 				{#if servers.length === 0}
-					<tr><td colspan="6" class="empty">No servers found.</td></tr>
+					<tr><td colspan="9" class="empty">No servers found.</td></tr>
 				{/if}
 			</tbody>
 		</table>
@@ -282,6 +322,8 @@
 
 	.toolbar { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
 	.toolbar input { flex:1; min-width:200px; padding:8px 12px; border:1px solid #30363d; border-radius:6px; background:#0d1117; color:#c9d1d9; font-size:14px; }
+	.toolbar.filters { margin-top:-4px; }
+	.toolbar.filters input { flex:0 1 150px; min-width:120px; padding:6px 10px; font-size:13px; }
 
 	.table-wrap { overflow-x:auto; overflow-y:hidden; border:1px solid #30363d; border-radius:8px; }
 	table { width:100%; border-collapse:collapse; font-size:13px; }

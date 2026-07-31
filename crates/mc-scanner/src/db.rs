@@ -62,64 +62,98 @@ pub async fn list_servers(
     page: i64,
     page_size: i64,
 ) -> Result<ServerListResponse, sqlx::Error> {
+    // Extra filters: within_minutes, version, players_min, players_max are
+    // threaded through via a thread-local style approach is messy; instead we
+    // take them as explicit params.
+    list_servers_filtered(
+        pool,
+        ServerFilters {
+            search: search.map(String::from),
+            within_minutes: None,
+            version: None,
+            players_min: None,
+            players_max: None,
+        },
+        sort,
+        dir,
+        page,
+        page_size,
+    )
+    .await
+}
+
+/// Filters for the server list endpoint.
+#[derive(Debug, Default, Clone)]
+pub struct ServerFilters {
+    pub search: Option<String>,
+    /// Only servers with last_seen within this many minutes.
+    pub within_minutes: Option<i64>,
+    /// Exact version_name match (case-insensitive).
+    pub version: Option<String>,
+    /// players_online >= this value.
+    pub players_min: Option<i32>,
+    /// players_online <= this value.
+    pub players_max: Option<i32>,
+}
+
+pub async fn list_servers_filtered(
+    pool: &PgPool,
+    filters: ServerFilters,
+    sort: &str,
+    dir: &str,
+    page: i64,
+    page_size: i64,
+) -> Result<ServerListResponse, sqlx::Error> {
     let offset = (page - 1) * page_size;
     let order_dir = if dir == "asc" { "ASC" } else { "DESC" };
     let order_col = match sort {
         "ip" => "ip",
+        "port" => "port",
         "version_name" => "version_name",
+        "protocol" => "protocol",
         "players_online" => "players_online",
+        "players_max" => "players_max",
         "latency_ms" => "latency_ms",
+        "first_seen" => "first_seen",
         "last_seen" => "last_seen",
         _ => "last_seen",
     };
 
-    let (where_clause, search_param) = if let Some(q) = search {
-        let pattern = format!("%{q}%");
-        (
-            "WHERE ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1".to_string(),
-            Some(pattern),
-        )
-    } else {
-        ("".to_string(), None)
-    };
+    let search_pat = filters.search.as_ref().map(|q| format!("%{q}%"));
+    let version_pat = filters.version.as_ref().map(|v| format!("%{v}%"));
 
-    let count: (i64,) = if let Some(ref param) = search_param {
-        sqlx::query_as(&format!("SELECT COUNT(*) FROM servers {where_clause}"))
-            .bind(param)
-            .fetch_one(pool)
-            .await?
-    } else {
-        sqlx::query_as("SELECT COUNT(*) FROM servers")
-            .fetch_one(pool)
-            .await?
-    };
+    // Fixed-parameter WHERE: NULLs mean "no filter", so binding is type-safe.
+    let where_clause = "\
+        WHERE ($1::text IS NULL OR ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1) \
+          AND ($2::bigint IS NULL OR last_seen >= NOW() - make_interval(mins => $2::int)) \
+          AND ($3::text IS NULL OR version_name ILIKE $3) \
+          AND ($4::int IS NULL OR players_online >= $4) \
+          AND ($5::int IS NULL OR players_online <= $5)";
 
+    let count_query = format!("SELECT COUNT(*) FROM servers {where_clause}");
+    let count: (i64,) = sqlx::query_as(&count_query)
+        .bind(&search_pat)
+        .bind(filters.within_minutes)
+        .bind(&version_pat)
+        .bind(filters.players_min)
+        .bind(filters.players_max)
+        .fetch_one(pool)
+        .await?;
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
 
-    let query_str = if search_param.is_some() {
-        format!(
-            "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $2 OFFSET $3"
-        )
-    } else {
-        format!(
-            "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers ORDER BY {order_col} {order_dir} LIMIT $1 OFFSET $2"
-        )
-    };
-
-    let servers = if let Some(ref param) = search_param {
-        sqlx::query_as::<_, Server>(&query_str)
-            .bind(param)
-            .bind(page_size)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-    } else {
-        sqlx::query_as::<_, Server>(&query_str)
-            .bind(page_size)
-            .bind(offset)
-            .fetch_all(pool)
-            .await?
-    };
+    let query_str = format!(
+        "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, icon, players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
+    );
+    let servers = sqlx::query_as::<_, Server>(&query_str)
+        .bind(&search_pat)
+        .bind(filters.within_minutes)
+        .bind(&version_pat)
+        .bind(filters.players_min)
+        .bind(filters.players_max)
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
 
     Ok(ServerListResponse {
         servers,

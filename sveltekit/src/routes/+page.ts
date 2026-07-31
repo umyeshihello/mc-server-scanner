@@ -1,5 +1,6 @@
 import type { PageLoad } from './$types';
 import { browser } from '$app/environment';
+import { apiBase } from '$lib/api';
 
 export const load: PageLoad = async ({ fetch, url }) => {
 	// On the server, SvelteKit's fetch can't route /api/* to the Rust backend.
@@ -21,13 +22,21 @@ export const load: PageLoad = async ({ fetch, url }) => {
 	const sort = url.searchParams.get('sort') || 'last_seen';
 	const dir = url.searchParams.get('dir') || 'desc';
 	const q = url.searchParams.get('q') || '';
+	const within = url.searchParams.get('within') || '';
+	const version = url.searchParams.get('version') || '';
+	const pmin = url.searchParams.get('pmin') || '';
+	const pmax = url.searchParams.get('pmax') || '';
 
 	let query = `?page=${page}&sort=${sort}&dir=${dir}`;
 	if (q) query += `&q=${encodeURIComponent(q)}`;
+	if (within) query += `&within=${within}`;
+	if (version) query += `&version=${encodeURIComponent(version)}`;
+	if (pmin) query += `&pmin=${pmin}`;
+	if (pmax) query += `&pmax=${pmax}`;
 
 	const [statusRes, serversRes] = await Promise.all([
-		fetch(`/api/status`),
-		fetch(`/api/servers${query}`)
+		fetch(`${apiBase()}/api/status`),
+		fetch(`${apiBase()}/api/servers${query}`)
 	]);
 
 	const status = statusRes.ok ? await statusRes.json() : { is_running: false, scan_rate: 20000, servers_scanned: 0, discovered: 0 };

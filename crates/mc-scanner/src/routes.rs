@@ -23,6 +23,10 @@ pub struct ListParams {
     pub sort: Option<String>,
     pub dir: Option<String>,
     pub page: Option<i64>,
+    pub within: Option<i64>,
+    pub version: Option<String>,
+    pub pmin: Option<i32>,
+    pub pmax: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -107,7 +111,15 @@ pub async fn list_servers(
     let dir = params.dir.as_deref().unwrap_or("desc");
     let search = params.q.as_deref();
 
-    match db::list_servers(&state.pool, search, sort, dir, page, 100).await {
+    let filters = db::ServerFilters {
+        search: search.map(String::from),
+        within_minutes: params.within,
+        version: params.version.clone(),
+        players_min: params.pmin,
+        players_max: params.pmax,
+    };
+
+    match db::list_servers_filtered(&state.pool, filters, sort, dir, page, 100).await {
         Ok(resp) => Ok(Json(serde_json::json!(resp))),
         Err(e) => {
             warn!("DB error: {e}");
