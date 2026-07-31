@@ -16,6 +16,9 @@ pub struct Server {
     pub latency_ms: Option<f64>,
     pub first_seen: chrono::DateTime<chrono::Utc>,
     pub last_seen: chrono::DateTime<chrono::Utc>,
+    /// True when the last 3 recorded probes all failed (presumed offline).
+    #[serde(default)]
+    pub dead: bool,
 }
 
 /// A historical scan snapshot for a server.
@@ -25,6 +28,7 @@ pub struct ScanHistory {
     pub server_id: i64,
     pub version_name: Option<String>,
     pub motd: Option<String>,
+    pub success: bool,
     pub players_online: Option<i32>,
     pub players_max: Option<i32>,
     pub latency_ms: Option<f64>,
@@ -140,10 +144,16 @@ pub async fn list_servers_filtered(
         .await?;
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
 
+    // True when the last 3 recorded probes all failed (>=3 rows, none succeeded).
+    const DEAD_SQL: &str = "((SELECT count(*) FROM scan_history h2 WHERE h2.server_id = servers.id) >= 3 \
+        AND NOT EXISTS (SELECT 1 FROM (SELECT success FROM scan_history h3 \
+        WHERE h3.server_id = servers.id ORDER BY h3.scanned_at DESC LIMIT 3) t WHERE t.success))";
+
     let query_str = format!(
         "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
          CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
-         players_online, players_max, latency_ms, first_seen, last_seen FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
+         players_online, players_max, latency_ms, first_seen, last_seen, \
+         {DEAD_SQL} AS dead FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $6 OFFSET $7"
     );
     let servers = sqlx::query_as::<_, Server>(&query_str)
         .bind(&search_pat)
@@ -170,7 +180,11 @@ pub async fn get_server(
 ) -> Result<Option<Server>, sqlx::Error> {
     sqlx::query_as::<_, Server>("SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
         CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
-        players_online, players_max, latency_ms, first_seen, last_seen FROM servers WHERE ip = $1::inet")
+        players_online, players_max, latency_ms, first_seen, last_seen, \
+        ((SELECT count(*) FROM scan_history h2 WHERE h2.server_id = servers.id) >= 3 \
+         AND NOT EXISTS (SELECT 1 FROM (SELECT success FROM scan_history h3 \
+         WHERE h3.server_id = servers.id ORDER BY h3.scanned_at DESC LIMIT 3) t WHERE t.success)) AS dead \
+        FROM servers WHERE ip = $1::inet")
         .bind(ip)
         .fetch_optional(pool)
         .await

@@ -233,21 +233,25 @@ async fn probe_task(
 }
 
 /// Probe a single server: query via Minecraft protocol, store results.
-pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<ScannerState>) {
-    probe_one_inner(pool, ip, port, None, state).await;
+/// Returns `true` on a successful handshake. Fresh-discovery probes (probe pool)
+/// do not record failures — a server that answers SYN but fails the handshake
+/// just isn't a Minecraft server.
+pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<ScannerState>) -> bool {
+    probe_one_inner(pool, ip, port, None, false, state).await
 }
 
 /// Like `probe_one` but tries the server's last-known protocol version first
 /// (from the DB) so re-probes usually succeed on attempt #1 instead of walking
-/// all ~50 versions.
+/// all ~50 versions. Used by the rolling refresh / manual rescan, so failed
+/// attempts are recorded in scan_history for dead-server tracking.
 pub async fn probe_one_hinted(
     pool: &sqlx::PgPool,
     ip: &str,
     port: u16,
     protocol_hint: Option<i32>,
     state: &Arc<ScannerState>,
-) {
-    probe_one_inner(pool, ip, port, protocol_hint, state).await;
+) -> bool {
+    probe_one_inner(pool, ip, port, protocol_hint, true, state).await
 }
 
 async fn probe_one_inner(
@@ -255,13 +259,14 @@ async fn probe_one_inner(
     ip: &str,
     port: u16,
     protocol_hint: Option<i32>,
+    record_failure: bool,
     state: &Arc<ScannerState>,
-) {
+) -> bool {
     state.servers_scanned.fetch_add(1, Ordering::SeqCst);
 
     let addr: SocketAddr = match format!("{ip}:{port}").parse() {
         Ok(a) => a,
-        Err(_) => return,
+        Err(_) => return false,
     };
 
     // Known protocol first, then the most common versions. If the hint fails
@@ -280,9 +285,18 @@ async fn probe_one_inner(
     // Hard cap: don't let a hostile server stall the whole refresh batch.
     let deadline = Instant::now() + Duration::from_secs(6);
 
+    // For failure recording we need the server row (reprobes probe known
+    // servers; if it vanished mid-flight we just skip the failure row).
+    let known_id: Option<i64> = if record_failure {
+        sqlx::query_as::<_, (i64,)>("SELECT id FROM servers WHERE ip = $1::inet AND port = $2")
+            .bind(ip).bind(port as i32)
+            .fetch_optional(pool).await.ok().flatten().map(|(id,)| id)
+    } else { None };
+
+    let mut succeeded = false;
     for proto in protocols {
-        if state.stop_flag.load(Ordering::SeqCst) { return; }
-        if Instant::now() >= deadline { return; }
+        if state.stop_flag.load(Ordering::SeqCst) { break; }
+        if Instant::now() >= deadline { break; }
         match query_server(&addr, proto).await {
             Ok(resp) => {
                 state.discovered.fetch_add(1, Ordering::SeqCst);
@@ -316,13 +330,13 @@ async fn probe_one_inner(
                 .bind(resp.latency_ms).bind(now)
                 .execute(pool).await;
 
-                if let Err(e) = result { warn!("DB upsert failed for {ip}: {e}"); return; }
+                if let Err(e) = result { warn!("DB upsert failed for {ip}: {e}"); break; }
 
                 let server_row: Result<(i64,), _> = sqlx::query_as(
                     "SELECT id FROM servers WHERE ip = $1::inet AND port = $2"
                 ).bind(ip).bind(port as i32).fetch_one(pool).await;
 
-                let server_id = match server_row { Ok((id,)) => id, Err(_) => return };
+                let server_id = match server_row { Ok((id,)) => id, Err(_) => break };
 
                 let _ = sqlx::query(
                     "INSERT INTO scan_history (server_id, version_name, motd, \
@@ -346,14 +360,26 @@ async fn probe_one_inner(
                 info!("✓ {} {} ({}), {}/{} players, {:.0}ms",
                     ip, resp.version.name, resp.version.protocol,
                     resp.players.online, resp.players.max, resp.latency_ms);
-                return;
+                succeeded = true;
+                break;
             }
             Err(e) => {
-                if matches!(&e, mc_proto::error::Error::Timeout) { return; }
+                if matches!(&e, mc_proto::error::Error::Timeout) { break; }
                 continue;
             }
         }
     }
+
+    // Record failed reprobe attempts so dead servers are visible in history.
+    if !succeeded && record_failure {
+        if let Some(id) = known_id {
+            let _ = sqlx::query(
+                "INSERT INTO scan_history (server_id, success) VALUES ($1, FALSE)"
+            ).bind(id).execute(pool).await;
+        }
+    }
+
+    succeeded
 }
 
 fn extract_motd(desc: &serde_json::Value) -> Option<String> {

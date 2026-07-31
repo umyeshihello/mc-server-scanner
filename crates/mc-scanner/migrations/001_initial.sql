@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS scan_history (
     server_id BIGINT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
     version_name TEXT,
     motd TEXT,
+    success BOOLEAN NOT NULL DEFAULT TRUE,
     players_online INTEGER,
     players_max INTEGER,
     latency_ms DOUBLE PRECISION,

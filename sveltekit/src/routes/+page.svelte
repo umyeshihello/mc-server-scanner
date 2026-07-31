@@ -266,7 +266,7 @@
 				</thead>
 				<tbody>
 					{#each rows as s (s.ip)}
-						<tr transition:fade={{ duration: 220 }}>
+						<tr transition:fade={{ duration: 220 }} class:dead-row={s.dead}>
 							<td>
 								<a href="/server/{s.ip}" class="server-link">
 									{#if s.icon}
@@ -376,6 +376,9 @@
 	tbody td { padding:10px 12px; border-bottom:1px solid #1c1c1c; vertical-align:middle; }
 	tbody tr:last-child td { border-bottom:none; }
 	tbody tr:hover { background:#151515; }
+	tr.dead-row { background:#250000; }
+	tr.dead-row:hover { background:#2e0505; }
+	tr.dead-row .mono { color:#e8b0b0; }
 	.center { text-align:center; }
 	.right { text-align:right; }
 	.small { font-size:11.5px; }

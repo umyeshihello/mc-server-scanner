@@ -50,8 +50,8 @@ async fn main() {
         .expect("Failed to connect to PostgreSQL");
 
     // Run migrations — use raw_sql for multi-statement DDL.
-    // 001 = initial schema, 002 = icon storage refactor. Both are idempotent
-    // and safe to run on every start.
+    // 001 = initial schema, 002 = icon storage refactor, 003 = failed-probe
+    // tracking. All are idempotent and safe to run on every start.
     sqlx::raw_sql(include_str!("../migrations/001_initial.sql"))
         .execute(&pool)
         .await
@@ -60,6 +60,10 @@ async fn main() {
         .execute(&pool)
         .await
         .expect("Failed to run migrations 002");
+    sqlx::raw_sql(include_str!("../migrations/003_failed_probes.sql"))
+        .execute(&pool)
+        .await
+        .expect("Failed to run migrations 003");
 
     info!("Database connected and migrated");
 
@@ -71,13 +75,14 @@ async fn main() {
     let refresh_pool = pool.clone();
     let refresh_state = scanner_state.clone();
     tokio::spawn(async move {
-        // Cooldown map: ip -> last probe attempt, so dead servers don't get
-        // hammered every cycle while still rotating through the rest.
-        let mut last_attempt: std::collections::HashMap<String, Instant> = std::collections::HashMap::new();
+        // Cooldown map: ip -> (last probe attempt, consecutive failures).
+        // Dead servers (3+ failures) back off to 6h so failed reprobes don't
+        // hammer them or flood scan_history.
+        let mut last_attempt: std::collections::HashMap<String, (Instant, u32)> = std::collections::HashMap::new();
         loop {
             refresh_stale_servers(&refresh_pool, refresh_state.clone(), &mut last_attempt).await;
             if last_attempt.len() > 10_000 {
-                last_attempt.retain(|_, t| t.elapsed() < Duration::from_secs(15 * 60));
+                last_attempt.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(7 * 3600));
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
@@ -145,7 +150,7 @@ async fn main() {
 async fn refresh_stale_servers(
     pool: &sqlx::PgPool,
     state: Arc<ScannerState>,
-    last_attempt: &mut std::collections::HashMap<String, Instant>,
+    last_attempt: &mut std::collections::HashMap<String, (Instant, u32)>,
 ) {
     // How many servers are stale right now
     let stale: i64 = match sqlx::query_scalar(
@@ -190,14 +195,21 @@ async fn refresh_stale_servers(
         }
     };
 
-    // Collect candidates not probed in the last 15 min.
+    // Collect candidates past their cooldown. Cooldown is 15 min normally,
+    // 6h once a server has 3 consecutive failures (presumed dead).
     let mut to_probe: Vec<(String, i32, Option<i32>)> = Vec::new();
     for (_id, ip, port, proto) in rows {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
-        if let Some(t) = last_attempt.get(&ip) {
-            if t.elapsed() < Duration::from_secs(15 * 60) { continue; }
+        if let Some((t, fails)) = last_attempt.get(&ip) {
+            let cd = if *fails >= 3 {
+                Duration::from_secs(6 * 3600)
+            } else {
+                Duration::from_secs(15 * 60)
+            };
+            if t.elapsed() < cd { continue; }
         }
-        last_attempt.insert(ip.clone(), Instant::now());
+        let fails = last_attempt.get(&ip).map(|(_, f)| *f).unwrap_or(0);
+        last_attempt.insert(ip.clone(), (Instant::now(), fails));
         to_probe.push((ip, port, proto));
         if to_probe.len() as i64 >= want { break; }
     }
@@ -206,17 +218,23 @@ async fn refresh_stale_servers(
 
     // Probe all candidates concurrently — each probe is async and independent.
     let probed_n = to_probe.len();
-    let mut tasks = Vec::new();
+    let mut tasks: Vec<(String, tokio::task::JoinHandle<bool>)> = Vec::new();
     for (ip, port, proto) in to_probe {
         if state.stop_flag.load(Ordering::SeqCst) { break; }
         let pool = pool.clone();
         let state = state.clone();
-        tasks.push(tokio::spawn(async move {
-            scanner::probe_one_hinted(&pool, &ip, port as u16, proto, &state).await;
-        }));
+        tasks.push((ip.clone(), tokio::spawn(async move {
+            scanner::probe_one_hinted(&pool, &ip, port as u16, proto, &state).await
+        })));
     }
-    for t in tasks {
-        let _ = t.await;
+    for (ip, handle) in tasks {
+        let ok = handle.await.unwrap_or(false);
+        if ok {
+            // Fresh — drop the streak so it starts clean next time.
+            last_attempt.remove(&ip);
+        } else if let Some((_, n)) = last_attempt.get_mut(&ip) {
+            *n = n.saturating_add(1);
+        }
     }
 
     info!("Rolling refresh: probed {probed_n} of {stale} stale servers");

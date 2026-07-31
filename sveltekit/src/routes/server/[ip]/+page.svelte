@@ -63,6 +63,9 @@
 					<h1 class="mono">
 						<button class="ip-btn" onclick={copyIp} title="Copy IP">{s.ip}</button>
 						<span class="port">:{s.port ?? 25565}</span>
+						{#if s.dead}
+							<span class="dead-tag" title="Last 3 probes failed">DEAD</span>
+						{/if}
 					</h1>
 					<p class="subtitle">{s.version_name || 'Unknown version'}</p>
 					<div class="external-links">
@@ -143,13 +146,20 @@
 						</thead>
 						<tbody>
 							{#each history as h}
-								<tr>
-									<td class="small">{new Date(h.scanned_at).toLocaleString()}</td>
-									<td>{h.version_name || '—'}</td>
+								<tr class:failed={!h.success}>
+									<td class="small">
+										{#if !h.success}<span class="fail-mark">✗</span>{/if}
+										{new Date(h.scanned_at).toLocaleString()}
+									</td>
+									<td>{h.success ? (h.version_name || '—') : 'failed'}</td>
 									<td class="center">
-										<button class="link-btn" onclick={() => showHistoryPlayers(h.scanned_at)}>
-											{h.players_online ?? '?'}/{h.players_max ?? '?'}
-										</button>
+										{#if h.success}
+											<button class="link-btn" onclick={() => showHistoryPlayers(h.scanned_at)}>
+												{h.players_online ?? '?'}/{h.players_max ?? '?'}
+											</button>
+										{:else}
+											—
+										{/if}
 									</td>
 									<td class="right">{h.latency_ms ? `${h.latency_ms.toFixed(0)}ms` : '—'}</td>
 									<td class="small muted">{fmtMotd(h.motd).slice(0, 60)}</td>
@@ -227,6 +237,12 @@
 	}
 	.ip-btn:hover { background:#1c1c1c; }
 	.port { color:#7a7a7a; font-weight:400; font-size:14px; }
+	.dead-tag {
+		display:inline-block; margin-left:10px; padding:2px 10px;
+		background:#250000; border:1px solid #5a3030; border-radius:999px;
+		color:#e88; font-size:10px; font-weight:700; letter-spacing:1.5px;
+		vertical-align:middle; user-select:none;
+	}
 	.subtitle { font-size:13px; color:#9a9a9a; margin-top:3px; }
 	.external-links { display:flex; gap:6px; margin-top:8px; }
 	.ext-link {
@@ -261,6 +277,9 @@
 	tbody tr:hover { background:#151515; }
 	.center { text-align:center; }
 	.right { text-align:right; }
+	tr.failed td { color:#8a7a7a; }
+	tr.failed .fail-mark { color:#e88; margin-right:4px; font-weight:700; }
+	tr.failed .muted { color:#6a5a5a; }
 
 	.link-btn { background:none; border:none; color:#f5f5f5; cursor:pointer; font:inherit; padding:0; text-decoration:underline; text-underline-offset:2px; }
 	.link-btn:hover { color:#fff; }

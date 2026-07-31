@@ -179,7 +179,8 @@ pub async fn rescan_server(
     let ip = body.ip.clone();
 
     tokio::spawn(async move {
-        scanner::probe_one(&pool, &ip, 25565, &s).await;
+        // hinted with None = full sweep, but records failures in history
+        scanner::probe_one_hinted(&pool, &ip, 25565, None, &s).await;
     });
 
     Json(serde_json::json!({"ok": true}))
