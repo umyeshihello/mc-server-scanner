@@ -130,9 +130,12 @@
 		try {
 			const r = await fetch(`/api/servers/${ip}`, { method: 'DELETE' });
 			if (!r.ok) throw new Error('delete failed');
-			goToPage(currentPage);
-			// clean up the marker once the refetch has settled
-			setTimeout(() => deleting.delete(ip), 600);
+			// let the fade-out finish before refetching, or the re-render
+			// kills the transition mid-flight
+			setTimeout(() => {
+				deleting.delete(ip);
+				goToPage(currentPage);
+			}, 260);
 		} catch {
 			deleting.delete(ip); // row fades back in
 		}
