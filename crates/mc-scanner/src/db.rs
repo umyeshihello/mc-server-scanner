@@ -289,7 +289,7 @@ pub async fn get_player_servers(
     uuid: &str,
 ) -> Result<Vec<PlayerServer>, sqlx::Error> {
     sqlx::query_as::<_, PlayerServer>(
-        "SELECT DISTINCT ON (s.id) s.id AS server_id, host(s.ip) AS ip, s.port, s.version_name, s.last_seen \
+        "SELECT DISTINCT ON (s.id) s.id AS server_id, host(s.ip) AS ip, s.port, s.version_name, ps.scanned_at AS last_seen \
          FROM player_samples ps \
          JOIN servers s ON s.id = ps.server_id \
          WHERE ps.player_uuid = $1 \
