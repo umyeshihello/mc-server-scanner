@@ -54,11 +54,20 @@ pub struct IpChannel {
     pub queue: Mutex<VecDeque<String>>,
 }
 
-/// Check if an IP is in a DoD block.
-pub fn is_dod_block(ip: u32) -> bool {
-    let blocks: &[u32] = &[6, 7, 11, 21, 22, 26, 28, 29, 30, 33, 40, 44, 50, 55, 56, 214, 215];
+/// Check if an IP should never be probed: DoD /8s (legal/military), plus
+/// non-routable ranges that are guaranteed to never answer — 0.0.0.0/8
+/// (this network), 127.0.0.0/8 (loopback), 10.0.0.0/8 and 172.16.0.0/12
+/// (private RFC1918). 224.0.0.0/4 + 240.0.0.0/4 need no check — the permutor's
+/// end bound (223.255.255.255) already excludes them.
+pub fn is_excluded_block(ip: u32) -> bool {
     let first_octet = (ip >> 24) & 0xFF;
-    blocks.contains(&first_octet)
+    let dod: &[u32] = &[6, 7, 11, 21, 22, 26, 28, 29, 30, 33, 40, 44, 50, 55, 56, 214, 215];
+    if dod.contains(&first_octet) { return true; }
+    // 0/8, 127/8, 10/8
+    if first_octet == 0 || first_octet == 127 || first_octet == 10 { return true; }
+    // 172.16.0.0/12 (second octet 16-31)
+    if first_octet == 172 && (16..=31).contains(&((ip >> 16) & 0xFF)) { return true; }
+    false
 }
 
 /// Auto-detect the default network interface and source IP.
@@ -412,11 +421,24 @@ mod tests {
     }
 
     #[test]
-    fn test_dod_blocks() {
-        assert!(is_dod_block(ip_to_u32(6, 0, 0, 1)));
-        assert!(is_dod_block(ip_to_u32(214, 10, 20, 30)));
-        assert!(!is_dod_block(ip_to_u32(1, 2, 3, 4)));
-        assert!(!is_dod_block(ip_to_u32(192, 168, 1, 1)));
+    fn test_excluded_blocks() {
+        // DoD /8s
+        assert!(is_excluded_block(ip_to_u32(6, 0, 0, 1)));
+        assert!(is_excluded_block(ip_to_u32(214, 10, 20, 30)));
+        // 0/8, 127/8, 10/8
+        assert!(is_excluded_block(ip_to_u32(0, 1, 2, 3)));
+        assert!(is_excluded_block(ip_to_u32(127, 0, 0, 1)));
+        assert!(is_excluded_block(ip_to_u32(10, 0, 0, 1)));
+        assert!(is_excluded_block(ip_to_u32(10, 255, 255, 255)));
+        // 172.16.0.0/12 (second octet 16-31)
+        assert!(is_excluded_block(ip_to_u32(172, 16, 0, 0)));
+        assert!(is_excluded_block(ip_to_u32(172, 31, 255, 255)));
+        // 172.32 is NOT in the block
+        assert!(!is_excluded_block(ip_to_u32(172, 32, 0, 1)));
+        // normal unicast stays
+        assert!(!is_excluded_block(ip_to_u32(1, 2, 3, 4)));
+        assert!(!is_excluded_block(ip_to_u32(192, 168, 1, 1)));
+        assert!(!is_excluded_block(ip_to_u32(223, 255, 255, 255)));
     }
 
     #[test]

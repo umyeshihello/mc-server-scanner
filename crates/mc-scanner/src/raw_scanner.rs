@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use tracing::{info, warn};
 
-use crate::scanner::{is_dod_block, IpChannel};
+use crate::scanner::{is_excluded_block, IpChannel};
 
 static IP_ID: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
@@ -248,7 +248,7 @@ pub fn run_raw_scanner_blocking(
             // Retry until we get a non-DoD IP (or the range is exhausted)
             let ip = loop {
                 match permutor.next() {
-                    Some(ip) if !is_dod_block(ip) => break Some(ip),
+                    Some(ip) if !is_excluded_block(ip) => break Some(ip),
                     Some(_) => continue, // DoD block — skip and retry
                     None => break None,  // range exhausted
                 }
