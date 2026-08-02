@@ -113,7 +113,10 @@ pub async fn list_servers_filtered(
     let offset = (page - 1) * page_size;
     let order_dir = if dir == "asc" { "ASC" } else { "DESC" };
     let order_col = match sort {
-        "ip" => "ip",
+        // servers.ip (not the bare alias): the target list aliases host(ip) AS ip,
+        // and ORDER BY would otherwise resolve to that text alias instead of the
+        // inet column, making idx_servers_ip unusable.
+        "ip" => "servers.ip",
         "port" => "port",
         "version_name" => "version_name",
         "protocol" => "protocol",
@@ -133,46 +136,69 @@ pub async fn list_servers_filtered(
         AND NOT EXISTS (SELECT 1 FROM (SELECT success FROM scan_history h3 \
         WHERE h3.server_id = servers.id ORDER BY h3.scanned_at DESC LIMIT 3) t WHERE t.success))";
 
-    // Fixed-parameter WHERE: NULLs mean "no filter", so binding is type-safe.
-    // $6 is the alive/dead status filter ("alive" | "dead" | NULL).
-    let where_clause = format!(
-        "WHERE ($1::text IS NULL OR ip::text ILIKE $1 OR version_name ILIKE $1 OR motd ILIKE $1) \
-          AND ($2::bigint IS NULL OR last_seen >= NOW() - make_interval(mins => $2::int)) \
-          AND ($3::text IS NULL OR version_name ILIKE $3) \
-          AND ($4::int IS NULL OR players_online >= $4) \
-          AND ($5::int IS NULL OR players_online <= $5) \
-          AND ($6::text IS NULL OR ($6 = 'dead' AND {DEAD_SQL}) OR ($6 = 'alive' AND NOT {DEAD_SQL}))"
-    );
+    // Build the WHERE clause dynamically — only clauses for active filters.
+    // With no filters there is no WHERE at all, so ORDER BY always uses an
+    // index. (The old fixed `$N IS NULL OR ...` pattern made the planner bail
+    // on every index and seq-scan the 525MB icon-heavy table: ~9s cold.)
+    let mut clauses: Vec<String> = Vec::new();
+    let mut n: usize = 1;
+    if filters.search.is_some() {
+        clauses.push(format!("(ip::text ILIKE ${n} OR version_name ILIKE ${n} OR motd ILIKE ${n})"));
+        n += 1;
+    }
+    if filters.within_minutes.is_some() {
+        clauses.push(format!("(last_seen >= NOW() - make_interval(mins => ${n}::int))"));
+        n += 1;
+    }
+    if filters.version.is_some() {
+        clauses.push(format!("(version_name ILIKE ${n})"));
+        n += 1;
+    }
+    if filters.players_min.is_some() {
+        clauses.push(format!("(players_online >= ${n})"));
+        n += 1;
+    }
+    if filters.players_max.is_some() {
+        clauses.push(format!("(players_online <= ${n})"));
+        n += 1;
+    }
+    if filters.status.is_some() {
+        clauses.push(format!("((${n} = 'dead' AND {DEAD_SQL}) OR (${n} = 'alive' AND NOT {DEAD_SQL}))"));
+        n += 1;
+    }
+    let where_clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let n_off = n + 1;
 
     let count_query = format!("SELECT COUNT(*) FROM servers {where_clause}");
-    let count: (i64,) = sqlx::query_as(&count_query)
-        .bind(&search_pat)
-        .bind(filters.within_minutes)
-        .bind(&version_pat)
-        .bind(filters.players_min)
-        .bind(filters.players_max)
-        .bind(&filters.status)
-        .fetch_one(pool)
-        .await?;
+    let mut count_q = sqlx::query_as::<_, (i64,)>(&count_query);
+    if let Some(sp) = search_pat.as_ref() { count_q = count_q.bind(sp); }
+    if filters.within_minutes.is_some() { count_q = count_q.bind(filters.within_minutes.clone()); }
+    if let Some(vp) = version_pat.as_ref() { count_q = count_q.bind(vp); }
+    if filters.players_min.is_some() { count_q = count_q.bind(filters.players_min.clone()); }
+    if filters.players_max.is_some() { count_q = count_q.bind(filters.players_max.clone()); }
+    if filters.status.is_some() { count_q = count_q.bind(filters.status.clone()); }
+    let count: (i64,) = count_q.fetch_one(pool).await?;
     let total_pages = (count.0 as f64 / page_size as f64).ceil() as i64;
 
     let query_str = format!(
         "SELECT id, host(ip) AS ip, port, version_name, protocol, motd, \
          CASE WHEN icon IS NOT NULL THEN 'data:image/png;base64,' || encode(icon, 'base64') END AS icon, \
          players_online, players_max, latency_ms, first_seen, last_seen, \
-         {DEAD_SQL} AS dead FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT $7 OFFSET $8"
+         {DEAD_SQL} AS dead FROM servers {where_clause} ORDER BY {order_col} {order_dir} LIMIT ${n} OFFSET ${n_off}"
     );
-    let servers = sqlx::query_as::<_, Server>(&query_str)
-        .bind(&search_pat)
-        .bind(filters.within_minutes)
-        .bind(&version_pat)
-        .bind(filters.players_min)
-        .bind(filters.players_max)
-        .bind(&filters.status)
-        .bind(page_size)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?;
+    let mut q = sqlx::query_as::<_, Server>(&query_str);
+    if let Some(sp) = search_pat.as_ref() { q = q.bind(sp); }
+    if filters.within_minutes.is_some() { q = q.bind(filters.within_minutes.clone()); }
+    if let Some(vp) = version_pat.as_ref() { q = q.bind(vp); }
+    if filters.players_min.is_some() { q = q.bind(filters.players_min.clone()); }
+    if filters.players_max.is_some() { q = q.bind(filters.players_max.clone()); }
+    if filters.status.is_some() { q = q.bind(filters.status.clone()); }
+    q = q.bind(page_size).bind(offset);
+    let servers = q.fetch_all(pool).await?;
 
     Ok(ServerListResponse {
         servers,

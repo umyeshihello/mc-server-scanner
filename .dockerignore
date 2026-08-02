@@ -1,0 +1,22 @@
+# Rust
+target/
+**/target/
+
+# Node
+sveltekit/node_modules/
+node_modules/
+
+# Git / editor / OS
+.git/
+.gitignore
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Secrets
+.env
+nginx/.htpasswd
+
+# Misc build artifacts
+*.log

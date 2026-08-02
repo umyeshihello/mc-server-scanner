@@ -51,7 +51,8 @@ async fn main() {
 
     // Run migrations — use raw_sql for multi-statement DDL.
     // 001 = initial schema, 002 = icon storage refactor, 003 = failed-probe
-    // tracking. All are idempotent and safe to run on every start.
+    // tracking, 004 = sort-column indexes. All are idempotent and safe to run
+    // on every start.
     sqlx::raw_sql(include_str!("../migrations/001_initial.sql"))
         .execute(&pool)
         .await
@@ -64,6 +65,10 @@ async fn main() {
         .execute(&pool)
         .await
         .expect("Failed to run migrations 003");
+    sqlx::raw_sql(include_str!("../migrations/004_sort_indexes.sql"))
+        .execute(&pool)
+        .await
+        .expect("Failed to run migrations 004");
 
     info!("Database connected and migrated");
 
