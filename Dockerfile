@@ -17,4 +17,7 @@ RUN apt-get update && apt-get install -y ca-certificates libssl3 iputils-ping &&
 COPY --from=builder /mc-scanner /usr/local/bin/mc-scanner
 EXPOSE 9123
 ENTRYPOINT ["mc-scanner"]
-CMD ["--host", "127.0.0.1", "--port", "9123"]
+# Bind all interfaces — the scanner runs inside gluetun's netns and must be
+# reachable via the bridge IP (172.18.0.10); gluetun's firewall restricts
+# VPN-side input to port 9123.
+CMD ["--host", "0.0.0.0", "--port", "9123"]

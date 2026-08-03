@@ -72,6 +72,15 @@ pub fn is_excluded_block(ip: u32) -> bool {
 
 /// Auto-detect the default network interface and source IP.
 fn detect_iface() -> (String, u32) {
+    // Explicit override wins — used inside gluetun's network namespace
+    // (SCAN_IFACE=tun0, source IP is the VPN address).
+    if let Ok(iface) = std::env::var("SCAN_IFACE") {
+        if !iface.is_empty() {
+            let ip = raw_scanner::iface_ipv4(&iface).unwrap_or(0);
+            info!("SCAN_IFACE={iface} src={}", u32_to_ip(ip));
+            return (iface, ip);
+        }
+    }
     // Scan the whole fib_trie for any non-loopback, non-private unicast IP assigned to this host
     if let Ok(data) = std::fs::read_to_string("/proc/net/fib_trie") {
         let lines: Vec<&str> = data.lines().collect();
