@@ -253,15 +253,17 @@ async fn probe_task(
 /// Probe a single server: query via Minecraft protocol, store results.
 /// Returns `true` on a successful handshake. Fresh-discovery probes (probe pool)
 /// do not record failures — a server that answers SYN but fails the handshake
-/// just isn't a Minecraft server.
+/// just isn't a Minecraft server. Scan-pool probes respect the stop flag so a
+/// stop request aborts in-flight discovery work.
 pub async fn probe_one(pool: &sqlx::PgPool, ip: &str, port: u16, state: &Arc<ScannerState>) -> bool {
-    probe_one_inner(pool, ip, port, None, false, state).await
+    probe_one_inner(pool, ip, port, None, false, true, state).await
 }
 
 /// Like `probe_one` but tries the server's last-known protocol version first
 /// (from the DB) so re-probes usually succeed on attempt #1 instead of walking
 /// all ~50 versions. Used by the rolling refresh / manual rescan, so failed
-/// attempts are recorded in scan_history for dead-server tracking.
+/// attempts are recorded in scan_history for dead-server tracking, and the
+/// stop flag is IGNORED — stopping a scan must not pause maintenance reprobes.
 pub async fn probe_one_hinted(
     pool: &sqlx::PgPool,
     ip: &str,
@@ -269,7 +271,7 @@ pub async fn probe_one_hinted(
     protocol_hint: Option<i32>,
     state: &Arc<ScannerState>,
 ) -> bool {
-    probe_one_inner(pool, ip, port, protocol_hint, true, state).await
+    probe_one_inner(pool, ip, port, protocol_hint, true, false, state).await
 }
 
 async fn probe_one_inner(
@@ -278,6 +280,7 @@ async fn probe_one_inner(
     port: u16,
     protocol_hint: Option<i32>,
     record_failure: bool,
+    respect_stop: bool,
     state: &Arc<ScannerState>,
 ) -> bool {
     state.servers_scanned.fetch_add(1, Ordering::SeqCst);
@@ -313,7 +316,7 @@ async fn probe_one_inner(
 
     let mut succeeded = false;
     for proto in protocols {
-        if state.stop_flag.load(Ordering::SeqCst) { break; }
+        if respect_stop && state.stop_flag.load(Ordering::SeqCst) { break; }
         if Instant::now() >= deadline { break; }
         match query_server(&addr, proto).await {
             Ok(resp) => {

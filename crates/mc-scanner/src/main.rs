@@ -202,9 +202,10 @@ async fn refresh_stale_servers(
 
     // Collect candidates past their cooldown. Cooldown is 15 min normally,
     // 6h once a server has 3 consecutive failures (presumed dead).
+    // Note: deliberately does NOT check stop_flag — stopping a scan must not
+    // pause maintenance reprobes.
     let mut to_probe: Vec<(String, i32, Option<i32>)> = Vec::new();
     for (_id, ip, port, proto) in rows {
-        if state.stop_flag.load(Ordering::SeqCst) { break; }
         if let Some((t, fails)) = last_attempt.get(&ip) {
             // Exponential backoff ladder: 15m, 30m, 1h, 2h, 4h, capped at 6h.
             // Fast retries while a server might be briefly down, gentle once
@@ -225,7 +226,6 @@ async fn refresh_stale_servers(
     let probed_n = to_probe.len();
     let mut tasks: Vec<(String, tokio::task::JoinHandle<bool>)> = Vec::new();
     for (ip, port, proto) in to_probe {
-        if state.stop_flag.load(Ordering::SeqCst) { break; }
         let pool = pool.clone();
         let state = state.clone();
         tasks.push((ip.clone(), tokio::spawn(async move {

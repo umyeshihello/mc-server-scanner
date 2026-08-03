@@ -6,7 +6,9 @@ use tokio::time::{timeout, Duration};
 
 use crate::StatusResponse;
 
-const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+// 6s: the scanner now egresses through the WireGuard tunnel (gluetun), so
+// connect + first-packet round trips are slower than on a direct NIC.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Query a Minecraft server's status.
 pub async fn query_server(addr: &SocketAddr, protocol: i32) -> Result<StatusResponse> {
