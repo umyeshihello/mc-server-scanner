@@ -104,7 +104,8 @@ async fn main() {
                 end: ip_to_u32(223, 255, 255, 255),
                 port: 25565,
             },
-            200,
+            // 500 probe workers — see routes.rs comment (VPN latency).
+            500,
         )
         .await;
         info!("Scan complete. Exiting.");

@@ -81,7 +81,11 @@ pub async fn post_control(
                         end: ip_to_u32(223, 255, 255, 255),
                         port: 25565,
                     },
-                    200,
+                    // Probe workers: 500 — per-probe latency is 4-6x higher
+                    // behind the WireGuard tunnel (~5.5s avg vs ~1s direct
+                    // NIC), so the pool must scale to keep up with the
+                    // discovery rate (110/s found vs ~35/s probed at 200).
+                    500,
                 )
                 .await;
             });
